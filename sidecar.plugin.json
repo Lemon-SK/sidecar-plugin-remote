@@ -2,7 +2,7 @@
   "id": "plugin.remote",
   "name": "Remote",
   "description": "Standalone remote host inventory with reachability probes, a write-only credentials vault, command snippets, launch tools and an audit log.",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "sidecarCompat": "^1.2.0",
   "defaultState": "disabled",
   "permissions": [

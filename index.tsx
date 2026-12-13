@@ -11,7 +11,7 @@
  * UI only ever learns `hasSecret`.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { CSSProperties, FormEvent, ReactNode } from 'react';
+import type { CSSProperties, DragEvent, FormEvent, ReactNode } from 'react';
 
 /* -------------------------------------------------------------------------- */
 /* Shapes + constants                                                         */
@@ -289,6 +289,8 @@ const CSS = `
 .rmt-command .rmt-pre{border:0}
 .rmt-command .rmt-h{padding:8px 12px;color:#8cded3;border-bottom:1px solid #243147}
 .rmt-note{border-radius:8px;padding:9px 12px;font-size:13px;border:1px solid var(--rmt-line)}
+.rmt-drop{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 10px;border:1px dashed var(--rmt-line);border-radius:8px;background:var(--rmt-soft);transition:border-color .15s,background .15s}
+.rmt-drop-active{border-color:#3b82f6;background:#3b82f618}
 .rmt-error{border-color:#ef444477;background:#ef44441a}
 .rmt-info{border-color:#10b98166;background:#10b98114}
 .rmt-empty{text-align:center;padding:32px 14px;color:var(--rmt-muted);margin:0}
@@ -596,6 +598,19 @@ function QuickConnectModal({ onClose, onConnect, onSave }: {
     );
 }
 
+const detectKeyType = (content: string, filename: string): 'rsa' | 'ed25519' | 'ecdsa' | 'other' | null => {
+    const head = content.slice(0, 256);
+    if (/BEGIN RSA PRIVATE KEY/i.test(head) || /PuTTY-User-Key-File-\d+:\s*ssh-rsa/i.test(head)) return 'rsa';
+    if (/BEGIN EC PRIVATE KEY/i.test(head) || /PuTTY-User-Key-File-\d+:\s*ecdsa-sha2/i.test(head)) return 'ecdsa';
+    if (/PuTTY-User-Key-File-\d+:\s*ssh-ed25519/i.test(head)) return 'ed25519';
+    const lower = filename.toLowerCase();
+    if (lower.includes('ed25519')) return 'ed25519';
+    if (lower.includes('ecdsa')) return 'ecdsa';
+    if (lower.includes('rsa')) return 'rsa';
+    if (/PuTTY-User-Key-File/i.test(head)) return 'other';
+    return null;
+};
+
 function CredentialModal({ credential, onClose, onSave }: {
     credential: Credential | null; onClose: () => void;
     onSave: (value: { name: string; username: string; authType: 'password' | 'key'; keyType: string | null; notes: string; secret: string; clearSecret: boolean }) => Promise<void>;
@@ -606,8 +621,42 @@ function CredentialModal({ credential, onClose, onSave }: {
     const [keyType, setKeyType] = useState(credential?.keyType ?? 'ed25519');
     const [notes, setNotes] = useState(credential?.notes ?? '');
     const [secret, setSecret] = useState(''); const [clearSecret, setClearSecret] = useState(false);
+    const [uploadedFile, setUploadedFile] = useState(''); const [dragging, setDragging] = useState(false);
     const [error, setError] = useState(''); const [busy, setBusy] = useState(false);
+    const fileRef = useRef<HTMLInputElement | null>(null);
     const bytes = new TextEncoder().encode(secret).length;
+
+    const loadKeyFile = async (file: File) => {
+        setError('');
+        if (file.size === 0) { setError('Selected key file is empty.'); return; }
+        if (file.size > 4096) { setError(`Key file is too large (${file.size} bytes). Maximum supported size is 4096 bytes.`); return; }
+        try {
+            const buf = await file.arrayBuffer();
+            const raw = new Uint8Array(buf);
+            if (raw.includes(0)) { setError('Key file appears to be binary. Upload a UTF-8 text private key (PEM, OpenSSH, or PPK).'); return; }
+            const text = new TextDecoder('utf-8', { fatal: true }).decode(raw);
+            if (!text.trim()) { setError('Selected key file is empty.'); return; }
+            setSecret(text);
+            setUploadedFile(file.name);
+            setClearSecret(false);
+            const detected = detectKeyType(text, file.name);
+            if (detected) setKeyType(detected);
+            if (!credential && !name.trim()) {
+                const suggested = file.name.replace(/\.(pem|key|ppk|txt|priv|openssh)$/i, '').replace(/[\u0000-\u001f\u007f]+/g, '').trim().slice(0, 120);
+                if (suggested) setName(suggested);
+            }
+        } catch {
+            setError('Could not read key file as UTF-8 text. Upload a text-format private key (PEM, OpenSSH, or PPK).');
+        }
+    };
+
+    const onDropKey = (event: DragEvent<HTMLDivElement>) => {
+        event.preventDefault();
+        setDragging(false);
+        const file = event.dataTransfer.files?.[0];
+        if (file) void loadKeyFile(file);
+    };
+
     const submit = async (event: FormEvent) => {
         event.preventDefault(); setBusy(true); setError('');
         try { await onSave({ name: name.trim(), username: username.trim(), authType, keyType: authType === 'key' ? keyType : null, notes, secret, clearSecret }); }
@@ -623,7 +672,7 @@ function CredentialModal({ credential, onClose, onSave }: {
                 </div>
                 <div className="rmt-two">
                     <Field label="Type">
-                        <select className="app-input" value={authType} onChange={e => setAuthType(e.target.value as 'password' | 'key')}>
+                        <select className="app-input" value={authType} onChange={e => { setAuthType(e.target.value as 'password' | 'key'); setUploadedFile(''); setDragging(false); }}>
                             <option value="password">Password</option><option value="key">Private key</option>
                         </select>
                     </Field>
@@ -636,9 +685,28 @@ function CredentialModal({ credential, onClose, onSave }: {
                     ) : <span />}
                 </div>
                 <Field label={credential?.hasSecret ? 'Replace secret (leave blank to keep the stored one)' : 'Secret (write-only)'}>
-                    {authType === 'key'
-                        ? <textarea className="app-input rmt-mono" rows={6} value={secret} autoComplete="off" spellCheck={false} placeholder="-----BEGIN OPENSSH PRIVATE KEY-----" onChange={e => setSecret(e.target.value)} />
-                        : <input className="app-input" type="password" value={secret} autoComplete="new-password" onChange={e => setSecret(e.target.value)} />}
+                    {authType === 'key' ? (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}
+                            onDragOver={e => { e.preventDefault(); setDragging(true); }}
+                            onDragLeave={() => setDragging(false)}
+                            onDrop={onDropKey}>
+                            <input ref={fileRef} type="file" hidden onChange={e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void loadKeyFile(f); }} />
+                            <div className={`rmt-drop${dragging ? ' rmt-drop-active' : ''}`}>
+                                <button type="button" className="app-secondary-button" style={{ padding: '4px 10px', fontSize: 12 }} onClick={() => fileRef.current?.click()}>Upload key file</button>
+                                {uploadedFile ? (
+                                    <>
+                                        <span className="rmt-tag rmt-truncate" style={{ maxWidth: 220 }} title={uploadedFile}>{uploadedFile}</span>
+                                        <button type="button" className="rmt-icon" style={{ marginLeft: 'auto', fontSize: 12 }} onClick={() => { setSecret(''); setUploadedFile(''); setError(''); }}>Clear</button>
+                                    </>
+                                ) : (
+                                    <span className="rmt-muted" style={{ fontSize: 12 }}>or drop a .pem, .key, .ppk, or id_ed25519 file</span>
+                                )}
+                            </div>
+                            <textarea className="app-input rmt-mono" rows={6} value={secret} autoComplete="off" spellCheck={false}
+                                placeholder="-----BEGIN OPENSSH PRIVATE KEY-----"
+                                onChange={e => { setSecret(e.target.value); setUploadedFile(''); setClearSecret(false); }} />
+                        </div>
+                    ) : <input className="app-input" type="password" value={secret} autoComplete="new-password" onChange={e => { setSecret(e.target.value); setClearSecret(false); }} />}
                 </Field>
                 <div className="rmt-muted" style={{ fontSize: 12, color: bytes > 4096 ? '#ef4444' : undefined }}>{bytes} / 4096 bytes · stored server-side, never shown again.</div>
                 {credential?.hasSecret ? <label style={{ display: 'flex', gap: 6, alignItems: 'center' }}><input type="checkbox" checked={clearSecret} onChange={e => setClearSecret(e.target.checked)} /> Remove stored secret</label> : null}
