@@ -1,0 +1,220 @@
+{
+  "id": "plugin.remote",
+  "name": "Remote",
+  "description": "Standalone remote host inventory with reachability probes, a write-only credentials vault, command snippets, launch tools and an audit log.",
+  "version": "1.0.0",
+  "sidecarCompat": "^1.2.0",
+  "defaultState": "disabled",
+  "permissions": [
+    "read",
+    "write",
+    "manage_settings"
+  ],
+  "storage": {
+    "schema": true,
+    "kv": true
+  },
+  "extensionPoints": {
+    "nav": [
+      "remote-nav"
+    ],
+    "dashboardWidgets": [
+      "remote-summary"
+    ],
+    "aiContextProviders": [
+      "remote-hosts-context"
+    ]
+  },
+  "pages": [
+    {
+      "id": "remote-home",
+      "path": "",
+      "label": "Remote",
+      "description": "Standalone remote host inventory, reachability probes, credentials, snippets, and launch tools."
+    }
+  ],
+  "apiRoutes": [
+    {
+      "id": "list-folders",
+      "method": "GET",
+      "path": "folders",
+      "requiresPermission": "read"
+    },
+    {
+      "id": "create-folder",
+      "method": "POST",
+      "path": "folders",
+      "requiresPermission": "write"
+    },
+    {
+      "id": "update-folder",
+      "method": "PUT",
+      "path": "folders/:id",
+      "requiresPermission": "write"
+    },
+    {
+      "id": "delete-folder",
+      "method": "DELETE",
+      "path": "folders/:id",
+      "requiresPermission": "write"
+    },
+    {
+      "id": "list-hosts",
+      "method": "GET",
+      "path": "hosts",
+      "requiresPermission": "read"
+    },
+    {
+      "id": "create-host",
+      "method": "POST",
+      "path": "hosts",
+      "requiresPermission": "write"
+    },
+    {
+      "id": "update-host",
+      "method": "PUT",
+      "path": "hosts/:id",
+      "requiresPermission": "write"
+    },
+    {
+      "id": "delete-host",
+      "method": "DELETE",
+      "path": "hosts/:id",
+      "requiresPermission": "write"
+    },
+    {
+      "id": "probe-host",
+      "method": "POST",
+      "path": "hosts/:id/probe",
+      "requiresPermission": "read"
+    },
+    {
+      "id": "probe-batch",
+      "method": "POST",
+      "path": "hosts/probe-batch",
+      "requiresPermission": "read"
+    },
+    {
+      "id": "launch-host",
+      "method": "POST",
+      "path": "hosts/:id/launch",
+      "requiresPermission": "read"
+    },
+    {
+      "id": "download-rdp",
+      "method": "GET",
+      "path": "hosts/:id/download/rdp",
+      "requiresPermission": "read"
+    },
+    {
+      "id": "download-vnc",
+      "method": "GET",
+      "path": "hosts/:id/download/vnc",
+      "requiresPermission": "read"
+    },
+    {
+      "id": "export-ssh-config",
+      "method": "GET",
+      "path": "hosts/export/ssh-config",
+      "requiresPermission": "read"
+    },
+    {
+      "id": "export-json",
+      "method": "GET",
+      "path": "hosts/export/json",
+      "requiresPermission": "read"
+    },
+    {
+      "id": "import-json",
+      "method": "POST",
+      "path": "hosts/import/json",
+      "requiresPermission": "write"
+    },
+    {
+      "id": "list-credentials",
+      "method": "GET",
+      "path": "credentials",
+      "requiresPermission": "read"
+    },
+    {
+      "id": "create-credential",
+      "method": "POST",
+      "path": "credentials",
+      "requiresPermission": "manage_settings"
+    },
+    {
+      "id": "update-credential",
+      "method": "PUT",
+      "path": "credentials/:id",
+      "requiresPermission": "manage_settings"
+    },
+    {
+      "id": "delete-credential",
+      "method": "DELETE",
+      "path": "credentials/:id",
+      "requiresPermission": "manage_settings"
+    },
+    {
+      "id": "list-snippets",
+      "method": "GET",
+      "path": "snippets",
+      "requiresPermission": "read"
+    },
+    {
+      "id": "create-snippet",
+      "method": "POST",
+      "path": "snippets",
+      "requiresPermission": "write"
+    },
+    {
+      "id": "update-snippet",
+      "method": "PUT",
+      "path": "snippets/:id",
+      "requiresPermission": "write"
+    },
+    {
+      "id": "delete-snippet",
+      "method": "DELETE",
+      "path": "snippets/:id",
+      "requiresPermission": "write"
+    },
+    {
+      "id": "list-audit",
+      "method": "GET",
+      "path": "audit",
+      "requiresPermission": "read"
+    },
+    {
+      "id": "export-audit",
+      "method": "GET",
+      "path": "audit/export",
+      "requiresPermission": "read"
+    },
+    {
+      "id": "link-options",
+      "method": "GET",
+      "path": "link-options",
+      "requiresPermission": "read"
+    }
+  ],
+  "extensions": {
+    "nav": [
+      {
+        "id": "remote-nav",
+        "label": "Remote",
+        "href": "/p/plugin.remote",
+        "icon": "assets/nav-icon.svg"
+      }
+    ],
+    "dashboardWidgets": [
+      {
+        "id": "remote-summary",
+        "label": "Remote Hosts",
+        "description": "Pinned hosts, live reachability, and quick launch.",
+        "placement": "main",
+        "span": 1,
+        "requiresPermission": "read"
+      }
+    ]
+  }
+}
