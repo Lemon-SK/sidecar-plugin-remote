@@ -309,7 +309,16 @@ const CSS = `
 .rmt-ftable .rmt-fc-size{width:92px;text-align:right}
 .rmt-ftable .rmt-fc-perm{width:110px;text-align:center}
 .rmt-ftable .rmt-fc-time{width:200px}
-.rmt-ftable .rmt-fc-act{width:52px;text-align:right}
+.rmt-ftable .rmt-fc-act{width:86px;text-align:right;white-space:nowrap}
+.rmt-ftable th button{display:inline-flex;align-items:center;gap:4px;background:none;border:0;padding:4px 0;font:inherit;color:inherit;text-transform:inherit;letter-spacing:inherit}
+.rmt-ftable th button:hover,.rmt-ftable th:not([aria-sort=none]) button{color:var(--rmt-accent)}
+.rmt-fm .rmt-sort{width:auto;padding:5px 8px;font-size:12px;min-height:33px}
+.rmt-media-stage{display:flex;overflow:auto;height:clamp(160px,calc(85dvh - 210px),72vh);border-radius:9px;background:#141820;color:#e2e8f0}
+.rmt-media-stage[data-image=true]{background:repeating-conic-gradient(#242935 0 25%,#1c202b 0 50%) 0 0/24px 24px}
+.rmt-media-stage>*{margin:auto;flex:none;max-width:100%;max-height:100%}
+.rmt-media-stage img[data-zoom=true]{max-width:none;max-height:none;width:auto;height:auto}
+.rmt-media-stage video{height:100%;object-fit:contain}
+.rmt-media-stage p{padding:16px;text-align:center}
 .rmt-ftable td.rmt-mono{font-size:12px;font-variant-numeric:tabular-nums;color:var(--rmt-muted)}
 @container files (max-width:690px){.rmt-fc-time{display:none}}
 @container files (max-width:490px){.rmt-fc-perm{display:none}}
@@ -330,6 +339,7 @@ const CSS = `
 .rmt-entry-icon[data-type=code]{color:#0da58c}
 .rmt-entry-icon[data-type=text]{color:#508deb}
 .rmt-entry-icon[data-type=image]{color:#d5659d}
+.rmt-entry-icon[data-type=video]{color:#9675ee}
 .rmt-entry-icon[data-type=archive]{color:#d47b41}
 .rmt-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(144px,1fr));gap:10px;padding:12px}
 @container files (max-width:174px){.rmt-grid{grid-template-columns:minmax(0,1fr)}}
@@ -2097,6 +2107,38 @@ type FsEntry = { name: string; path: string; kind: 'dir' | 'file' | 'symlink' | 
 type FsList = { path: string; parentPath: string | null; entries: FsEntry[]; truncated?: boolean };
 type FmDialog = { kind: 'mkdir' } | { kind: 'rename'; entry: FsEntry } | { kind: 'delete'; entry: FsEntry };
 
+type SortBy = 'name' | 'mtime' | 'size' | 'type';
+type SortDir = 'asc' | 'desc';
+const extension = (name: string) => name.includes('.') ? name.slice(name.lastIndexOf('.') + 1).toLowerCase() : '';
+const fileType = (entry: FsEntry) => entry.kind === 'file' ? extension(entry.name) || 'file' : entry.kind;
+const naturalCompare = (a: string, b: string) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
+function compareEntries(a: FsEntry, b: FsEntry, by: SortBy, dir: SortDir) {
+    const folders = Number(b.kind === 'dir') - Number(a.kind === 'dir');
+    if (folders) return folders;
+    const difference = by === 'mtime' ? (modifiedMs(a.mtime) || 0) - (modifiedMs(b.mtime) || 0)
+        : by === 'size' ? a.size - b.size
+        : by === 'type' ? naturalCompare(fileType(a), fileType(b)) : 0;
+    return (dir === 'asc' ? 1 : -1) * (difference || naturalCompare(a.name, b.name));
+}
+
+const mediaTypes = new Map(Object.entries({
+    png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif',
+    bmp: 'image/bmp', ico: 'image/x-icon', avif: 'image/avif',
+    mp4: 'video/mp4', m4v: 'video/mp4', webm: 'video/webm', ogv: 'video/ogg', ogg: 'video/ogg', mov: 'video/quicktime',
+}));
+function mediaPreviewKind(name: string): { kind: 'image' | 'video'; mime: string } | null {
+    const mime = mediaTypes.get(extension(name));
+    return mime ? { kind: mime.startsWith('image/') ? 'image' : 'video', mime } : null;
+}
+const canPreview = (entry: FsEntry) => entry.kind === 'file' && !!mediaPreviewKind(entry.name);
+const PREVIEW_MAX = 50 * 1024 * 1024;
+const previewErrors: Record<number, string> = {
+    413: 'This file exceeds the 50 MiB transfer limit and cannot be previewed.',
+    410: 'The SFTP session has expired. Close the preview and reconnect.',
+    404: 'The file was not found. Refresh the folder and try again.',
+    429: 'Too many active transfers. Try again shortly.',
+};
+
 const EDIT_MAX = 512 * 1024;
 const UPLOAD_MAX = 25 * 1024 * 1024;
 
@@ -2143,9 +2185,9 @@ const fmtSize = (n: number): string => {
     if (n < 1024 * 1024 * 1024) return `${(n / 1048576).toFixed(n < 10485760 ? 1 : 0)} MB`;
     return `${(n / 1073741824).toFixed(1)} GB`;
 };
-const fmtTime = (m: number | string | null | undefined): string => {
-    if (m === null || m === undefined || m === '') return '—';
-    const ms = typeof m === 'number' ? (m < 1e11 ? m * 1000 : m) : Date.parse(m);
+const modifiedMs = (m: FsEntry['mtime']) => typeof m === 'number' ? (m < 1e11 ? m * 1000 : m) : Date.parse(m ?? '');
+const fmtTime = (m: FsEntry['mtime']): string => {
+    const ms = modifiedMs(m);
     return Number.isFinite(ms) ? new Date(ms).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : '—';
 };
 const permsOf = (e: FsEntry): string => {
@@ -2162,6 +2204,10 @@ const crumbsOf = (path: string) => {
     return out;
 };
 const iconPaths = {
+    arrowUp: 'M12 20V4m-7 7 7-7 7 7',
+    arrowDown: 'M12 4v16m-7-7 7 7 7-7',
+    video: 'M4 5h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2Z M16 10l6-4v12l-6-4',
+    preview: 'M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12Z M15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0',
     folder: 'M3 5a1 1 0 0 1 1-1h6l2 3h8a1 1 0 0 1 1 1v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z M3 10h18',
     newFolder: 'M3 5a1 1 0 0 1 1-1h6l2 3h8a1 1 0 0 1 1 1v11H3Z M12 11v5m-2.5-2.5h5',
     link: 'M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-2 2 M14 11a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l2-2',
@@ -2202,8 +2248,9 @@ function EntryIcon({ entry, size }: { entry: FsEntry; size: number }) {
     else if (entry.kind === 'symlink') name = 'link';
     else if (/\.(js|jsx|ts|tsx|py|rb|go|rs|sh|ps1|php|java|c|cpp|css|html|xml|sql|json|ya?ml|toml|ini|env|conf|config)$/i.test(entry.name)) name = 'code';
     else if (/\.(txt|log|md|csv|pdf|docx?|rtf)$/i.test(entry.name)) name = 'text';
-    else if (/\.(png|jpe?g|webp|gif|svg|ico|bmp|avif)$/i.test(entry.name)) name = 'image';
+    else if (/\.svg$/i.test(entry.name)) name = 'code';
     else if (/\.(zip|tar|gz|tgz|xz|bz2|7z|rar|zst)$/i.test(entry.name)) name = 'archive';
+    else name = mediaPreviewKind(entry.name)?.kind ?? 'file';
     return <span className="rmt-entry-icon" data-type={name}><Icon name={name} size={size} /></span>;
 }
 
@@ -2339,6 +2386,92 @@ function FileActions({ menu, actions, close }: { menu: FileMenu; actions: FileAc
     );
 }
 
+function MediaPreviewModal({ sid, gallery, index, onNavigate, onClose, onDownload }: {
+    sid: string; gallery: FsEntry[]; index: number; onNavigate: (path: string) => void;
+    onClose: () => void; onDownload: (entry: FsEntry) => void;
+}) {
+    const entry = gallery[index];
+    const move = useCallback((delta: number) => {
+        onNavigate(gallery[(index + delta + gallery.length) % gallery.length].path);
+    }, [gallery, index, onNavigate]);
+    useEffect(() => {
+        if (gallery.length < 2) return;
+        const navigate = (e: KeyboardEvent) => {
+            if (e.altKey || e.ctrlKey || e.metaKey || (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight')) return;
+            e.preventDefault();
+            move(e.key === 'ArrowLeft' ? -1 : 1);
+        };
+        window.addEventListener('keydown', navigate, true);
+        return () => window.removeEventListener('keydown', navigate, true);
+    }, [gallery.length, move]);
+
+    return <Modal title={entry.name} width={1080} onClose={onClose}>
+        <MediaPreview key={entry.path} sid={sid} entry={entry} onDownload={onDownload} />
+        <div className="rmt-between">
+            <button type="button" className="app-secondary-button" disabled={gallery.length < 2} onClick={() => move(-1)}>Previous</button>
+            <span className="rmt-muted" aria-live="polite">{index + 1} / {gallery.length}</span>
+            <button type="button" className="app-secondary-button" disabled={gallery.length < 2} onClick={() => move(1)}>Next</button>
+        </div>
+    </Modal>;
+}
+
+// A keyed child owns one transfer and its object URL, leaving gallery controls focused across switches.
+function MediaPreview({ sid, entry, onDownload }: { sid: string; entry: FsEntry; onDownload: (entry: FsEntry) => void }) {
+    const { kind, mime } = mediaPreviewKind(entry.name)!;
+    const [url, setUrl] = useState('');
+    const [error, setError] = useState('');
+    const [dimensions, setDimensions] = useState('');
+    const [zoom, setZoom] = useState(false);
+    useEffect(() => {
+        if (entry.size > PREVIEW_MAX) { setError(previewErrors[413]); return; }
+        const controller = new AbortController();
+        let objectUrl: string | undefined;
+        const load = async () => {
+            try {
+                const res = await sftpCall(sid, 'download', { path: entry.path }, {
+                    signal: controller.signal, headers: { accept: '*/*' },
+                });
+                const blob = new Blob([await res.arrayBuffer()], { type: mime });
+                if (controller.signal.aborted) return;
+                if (blob.size > PREVIEW_MAX) { setError(previewErrors[413]); return; }
+                objectUrl = URL.createObjectURL(blob);
+                setUrl(objectUrl);
+            } catch (e) {
+                if (!controller.signal.aborted) setError(e instanceof SftpError ? previewErrors[e.status] ?? describeFs(e) : describeFs(e));
+            }
+        };
+        void load();
+        return () => {
+            controller.abort();
+            if (objectUrl) URL.revokeObjectURL(objectUrl);
+        };
+    }, [sid, entry.path, entry.size, mime]);
+
+    return <>
+        <div className="rmt-between">
+            <div style={{ flex: '1 1 220px', minWidth: 0 }}>
+                <div className="rmt-mono rmt-truncate" title={entry.path}>{entry.path}</div>
+                <span className="rmt-muted">{fmtSize(entry.size)} {kind === 'video' ? <span className="rmt-badge">Video</span> : dimensions}</span>
+            </div>
+            {kind === 'image' && !error && <div className="rmt-view" role="group" aria-label="Image zoom">
+                <button type="button" aria-pressed={!zoom} onClick={() => setZoom(false)}>Fit</button>
+                <button type="button" aria-pressed={zoom} onClick={() => setZoom(true)}>100%</button>
+            </div>}
+            {url ? <a className="app-secondary-button" href={url} download={entry.name}><Icon name="download" /> Download</a>
+                : <button type="button" className="app-secondary-button" disabled={entry.size > PREVIEW_MAX}
+                    onClick={() => onDownload(entry)}><Icon name="download" /> Download</button>}
+        </div>
+        <div className="rmt-media-stage" data-image={kind === 'image'}>
+            {error ? <p role="alert">{error}</p> : !url ? <p role="status">Loading preview…</p>
+                : kind === 'image' ? <img src={url} alt={entry.name} data-zoom={zoom}
+                    onLoad={e => setDimensions(`· ${e.currentTarget.naturalWidth} × ${e.currentTarget.naturalHeight}`)}
+                    onError={() => setError('This image could not be displayed. Download it to open locally.')} />
+                : <video src={url} controls playsInline preload="metadata" style={{ maxWidth: '100%', maxHeight: '72vh' }}
+                    onError={() => setError('This browser could not play the video. The codec may be unsupported. Download it to play locally.')} />}
+        </div>
+    </>;
+}
+
 function FileManagerView({ s, onTerminal, onReconnect }: { s: TermSession; onTerminal: (host: Host) => void; onReconnect: ReconnectFn }) {
     const sid = s.sessionId;
     const ready = s.status === 'connected' && sid !== null;
@@ -2361,6 +2494,32 @@ function FileManagerView({ s, onTerminal, onReconnect }: { s: TermSession; onTer
         try { localStorage.setItem('rmt_fm_view', next); } catch { /* Storage is optional. */ }
     };
     const [selected, setSelected] = useState<string | null>(null);
+    const [previewPath, setPreviewPath] = useState<string | null>(null);
+    const [sortBy, setSortBy] = useState<SortBy>(() => {
+        try {
+            const key = localStorage.getItem('rmt_fm_sortBy');
+            return key === 'mtime' || key === 'size' || key === 'type' ? key : 'name';
+        } catch { return 'name'; }
+    });
+    const [sortDir, setSortDir] = useState<SortDir>(() => {
+        try { return localStorage.getItem('rmt_fm_sortDir') === 'desc' ? 'desc' : 'asc'; } catch { return 'asc'; }
+    });
+    const changeSort = (key: SortBy) => {
+        const dir = key === sortBy ? (sortDir === 'asc' ? 'desc' : 'asc')
+            : key === 'mtime' || key === 'size' ? 'desc' : 'asc';
+        setSortBy(key);
+        setSortDir(dir);
+        try {
+            localStorage.setItem('rmt_fm_sortBy', key);
+            localStorage.setItem('rmt_fm_sortDir', dir);
+        } catch { /* Storage is optional. */ }
+    };
+    const sortArrow = <Icon name={sortDir === 'asc' ? 'arrowUp' : 'arrowDown'} size={14} />;
+    const sortHeader = (key: SortBy, label: string, className?: string) => (
+        <th className={className} aria-sort={sortBy !== key ? 'none' : sortDir === 'asc' ? 'ascending' : 'descending'}>
+            <button type="button" onClick={() => changeSort(key)}>{label}{sortBy === key && sortArrow}</button>
+        </th>
+    );
     const [menu, setMenu] = useState<FileMenu | null>(null);
     const closeMenu = useCallback(() => setMenu(null), []);
     const locked = !ready || loading || !!busy;
@@ -2392,6 +2551,7 @@ function FileManagerView({ s, onTerminal, onReconnect }: { s: TermSession; onTer
     }, [sid, s, fail]);
 
     useEffect(() => {
+        setPreviewPath(null);
         if (ready) void load(s.fmPath || undefined); else { setData(null); setMenu(null); setDialog(null); setLoading(false); setDragging(false); }
         return () => { reqRef.current++; };
     }, [ready, sid, load, s]);
@@ -2399,10 +2559,12 @@ function FileManagerView({ s, onTerminal, onReconnect }: { s: TermSession; onTer
 
     const entries = useMemo(() => {
         const needle = filter.trim().toLowerCase();
-        return [...(data?.entries ?? [])]
+        return (data?.entries ?? [])
             .filter(e => !needle || e.name.toLowerCase().includes(needle))
-            .sort((a, b) => Number(b.kind === 'dir') - Number(a.kind === 'dir') || a.name.localeCompare(b.name));
-    }, [data, filter]);
+            .sort((a, b) => compareEntries(a, b, sortBy, sortDir));
+    }, [data, filter, sortBy, sortDir]);
+    const gallery = useMemo(() => entries.filter(canPreview), [entries]);
+    const previewIndex = previewPath === null ? -1 : gallery.findIndex(entry => entry.path === previewPath);
 
     const cwd = data?.path ?? '';
     const crumbsRef = useRef<HTMLElement>(null);
@@ -2460,6 +2622,7 @@ function FileManagerView({ s, onTerminal, onReconnect }: { s: TermSession; onTer
         setSelected(entry.path);
         setError('');
         if (entry.kind === 'dir' || entry.kind === 'symlink') void load(entry.path);
+        else if (canPreview(entry)) setPreviewPath(entry.path);
         else if (entry.kind === 'file') void openEditor(entry);
     };
 
@@ -2484,7 +2647,8 @@ function FileManagerView({ s, onTerminal, onReconnect }: { s: TermSession; onTer
     if (menu?.entry) {
         const entry = menu.entry;
         if (entry.kind === 'dir' || entry.kind === 'symlink') actions.push({ icon: 'folder', label: 'Open', run: () => openEntry(entry) });
-        if (entry.kind === 'file' && entry.size <= EDIT_MAX) actions.push({ icon: 'edit', label: 'Edit', run: () => openEntry(entry) });
+        if (canPreview(entry)) actions.push({ icon: 'preview', label: 'Preview', run: () => openEntry(entry) });
+        else if (entry.kind === 'file' && entry.size <= EDIT_MAX) actions.push({ icon: 'edit', label: 'Edit', run: () => openEntry(entry) });
         if (entry.kind === 'file' || entry.kind === 'symlink') actions.push({ icon: 'download', label: 'Download', run: () => void downloadEntry(entry) });
         actions.push(
             { icon: 'copy', label: 'Copy path', run: () => void copyText(entry.path).then(ok => ok ? setNotice('Path copied.') : setError('Could not copy the path.')) },
@@ -2542,6 +2706,13 @@ function FileManagerView({ s, onTerminal, onReconnect }: { s: TermSession; onTer
                     <button type="button" className="app-secondary-button" disabled={locked} onClick={refresh}><Icon name="refresh" /> Refresh</button>
                     <button type="button" className="app-secondary-button" disabled={locked || !data} onClick={() => setDialog({ kind: 'mkdir' })}><Icon name="newFolder" /> New folder</button>
                     <button type="button" className="app-secondary-button" disabled={locked || !data} onClick={() => fileRef.current?.click()}><Icon name="upload" /> {busy === 'upload' ? 'Uploading…' : 'Upload file'}</button>
+                    <select className="app-input rmt-sort" aria-label="Sort by" value={sortBy} onChange={e => changeSort(e.target.value as SortBy)}>
+                        <option value="name">Name</option><option value="mtime">Modified</option>
+                        <option value="size">Size</option><option value="type">Type</option>
+                    </select>
+                    <button type="button" className="app-secondary-button" title="Reverse sort order" onClick={() => changeSort(sortBy)}>
+                        {sortArrow} {sortDir === 'asc' ? 'Asc' : 'Desc'}
+                    </button>
                     <div className="rmt-view" role="group" aria-label="File view">
                         {(['list', 'grid'] as const).map(mode => (
                             <button type="button" key={mode} aria-pressed={view === mode} onClick={() => changeView(mode)}>
@@ -2619,7 +2790,12 @@ function FileManagerView({ s, onTerminal, onReconnect }: { s: TermSession; onTer
                     ) : (
                         <table className="rmt-ftable">
                             <thead>
-                                <tr><th>Name</th><th className="rmt-fc-size">Size</th><th className="rmt-fc-perm">Permissions</th><th className="rmt-fc-time">Modified</th><th className="rmt-fc-act"><span className="rmt-sr">Actions</span></th></tr>
+                                <tr>
+                                    {sortHeader('name', 'Name')}{sortHeader('size', 'Size', 'rmt-fc-size')}
+                                    <th className="rmt-fc-perm">Permissions</th>
+                                    {sortHeader('mtime', 'Modified', 'rmt-fc-time')}
+                                    <th className="rmt-fc-act"><span className="rmt-sr">Actions</span></th>
+                                </tr>
                             </thead>
                             <tbody>
                                 {entries.map(entry => (
@@ -2628,7 +2804,12 @@ function FileManagerView({ s, onTerminal, onReconnect }: { s: TermSession; onTer
                                         <td className="rmt-fc-size rmt-mono">{entry.kind === 'dir' ? '—' : fmtSize(entry.size)}</td>
                                         <td className="rmt-fc-perm rmt-mono">{permsOf(entry)}</td>
                                         <td className="rmt-fc-time rmt-mono">{fmtTime(entry.mtime)}</td>
-                                        <td className="rmt-fc-act">{more(entry)}</td>
+                                        <td className="rmt-fc-act">
+                                            {canPreview(entry) && <button type="button" className="rmt-icon rmt-more" disabled={locked}
+                                                aria-label={`Preview ${entry.name}`} title="Preview" onDoubleClick={e => e.stopPropagation()}
+                                                onClick={e => { e.stopPropagation(); openEntry(entry); }}><Icon name="preview" size={18} /></button>}
+                                            {more(entry)}
+                                        </td>
                                     </tr>
                                 ))}
                             </tbody>
@@ -2640,6 +2821,9 @@ function FileManagerView({ s, onTerminal, onReconnect }: { s: TermSession; onTer
             <div className="rmt-muted" style={{ fontSize: 12 }}>{data ? `${data.entries.length} item${data.entries.length === 1 ? '' : 's'}` : ''}{data ? ' · ' : ''}Upload limit 25 MB · Edit limit 512 KiB</div>
 
             {menu && <FileActions menu={menu} actions={actions} close={closeMenu} />}
+            {ready && sid && previewIndex >= 0 && <MediaPreviewModal key={sid} sid={sid} gallery={gallery} index={previewIndex}
+                onNavigate={setPreviewPath} onClose={() => setPreviewPath(null)}
+                onDownload={entry => { setPreviewPath(null); void downloadEntry(entry); }} />}
             {dialog?.kind === 'mkdir' && data ? (
                 <NamePrompt title="New folder" label={`Folder name (in ${data.path})`} initial="" confirm="Create" onClose={() => setDialog(null)}
                     onSubmit={async name => { await guard(() => sftpPost(sid!, 'mkdir', { path: joinPath(data.path, name) })); setDialog(null); setNotice(`Created ${name}.`); await load(data.path); }} />
