@@ -11,7 +11,7 @@
  * UI only ever learns `hasSecret`.
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react';
-import type { ClipboardEvent as ReactClipboardEvent, CSSProperties, DragEvent, FormEvent, KeyboardEvent as ReactKeyboardEvent, ReactNode } from 'react';
+import type { ClipboardEvent as ReactClipboardEvent, CSSProperties, DragEvent, FormEvent, KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent, ReactNode } from 'react';
 
 /* -------------------------------------------------------------------------- */
 /* Shapes + constants                                                         */
@@ -267,7 +267,7 @@ const CSS = `
 .rmt-hmenu:popover-open{display:grid;gap:2px}
 .rmt-hmenu button{justify-content:flex-start;min-height:32px;font-size:12px;padding:5px 10px;border-radius:6px;border:0;text-align:left;background:transparent}
 .rmt-hmenu button:hover{background:var(--rmt-soft)}
-.rmt-hmenu button:last-child{border-top:1px solid var(--rmt-line);color:var(--rmt-danger)}
+.rmt-hmenu:not(.rmt-file-menu) button:last-child,.rmt-file-menu button.rmt-danger{border-top:1px solid var(--rmt-line);color:var(--rmt-danger)}
 .rmt-sfoot{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;flex:none;padding-top:8px;border-top:1px solid var(--rmt-line)}
 .rmt-sfoot button{min-height:30px;font-size:12px;padding:4px 6px;border-radius:8px}
 .rmt-sfoot button:first-child{grid-column:1/-1}
@@ -295,11 +295,11 @@ const CSS = `
 .rmt-fm-path>.app-secondary-button{min-height:33px;font-size:12px;padding:5px 10px;border-radius:8px}
 .rmt-crumbs{display:flex;align-items:center;overflow-x:auto;scrollbar-width:thin;gap:1px;height:36px;border:1px solid var(--rmt-line);border-radius:8px;padding:2px 6px;min-height:33px}
 .rmt-crumbs>span{flex:none;max-width:100%}
-.rmt-crumbs button{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;background:transparent;border:0;color:inherit;padding:2px 5px;border-radius:5px;font-size:12px}
+.rmt .rmt-crumbs button{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;background:transparent;border:0;color:inherit;padding:2px 5px;border-radius:5px;font-size:12px}
 .rmt-crumbs button:hover{background:var(--rmt-soft);color:var(--rmt-accent)}
 .rmt-crumbs button[aria-current=page]{color:var(--rmt-accent);background:#3b82f613;font-weight:700}
 .rmt-fm-list{position:relative;padding:0;overflow:hidden;min-height:220px}
-.rmt-fm-scroll{overflow:auto;max-height:max(220px,calc(100dvh - 330px));scrollbar-width:thin}
+.rmt-fm-scroll{min-height:220px;overflow:auto;max-height:max(220px,calc(100dvh - 330px));scrollbar-width:thin}
 .rmt-fm-list.rmt-drop-active{border-color:#3b82f6;background:#3b82f60f}
 .rmt-fm-drop{position:absolute;inset:4px;z-index:2;display:flex;align-items:center;justify-content:center;text-align:center;padding:16px;background:color-mix(in srgb,var(--rmt-surface) 90%,transparent);backdrop-filter:blur(3px);color:var(--rmt-accent);font-weight:650;pointer-events:none;border:2px dashed #3b82f6;border-radius:9px}
 .rmt-ftable{width:100%;border-collapse:collapse;font-size:13px;table-layout:fixed;text-align:left}
@@ -309,22 +309,39 @@ const CSS = `
 .rmt-ftable .rmt-fc-size{width:92px;text-align:right}
 .rmt-ftable .rmt-fc-perm{width:110px;text-align:center}
 .rmt-ftable .rmt-fc-time{width:200px}
-.rmt-ftable .rmt-fc-act{width:258px;text-align:right}
+.rmt-ftable .rmt-fc-act{width:52px;text-align:right}
 .rmt-ftable td.rmt-mono{font-size:12px;font-variant-numeric:tabular-nums;color:var(--rmt-muted)}
-@container files (max-width:850px){.rmt-fc-time{display:none}}
-@container files (max-width:660px){.rmt-fc-perm{display:none}}
-@container files (max-width:555px){
- .rmt-ftable,.rmt-ftable tbody{display:block}
- .rmt-ftable thead{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
- .rmt-ftable tr{display:grid;grid-template-columns:minmax(0,1fr) auto;border-bottom:1px solid var(--rmt-line);padding:4px 0}
- .rmt-ftable tr td{border:0;padding-block:4px}
- .rmt-ftable td.rmt-fc-act,.rmt-ftable .rmt-empty{grid-column:1/-1;width:100%}
- .rmt-ftable .rmt-fact button{min-height:32px;padding-inline:5px}
-}
-.rmt-fname{display:flex;align-items:center;gap:7px;width:100%;background:transparent;border:0;color:inherit;font-size:13px;text-align:left;padding:2px 0;white-space:nowrap}
-.rmt-fname:hover:not(:disabled){color:var(--rmt-accent)}
-.rmt-fact{display:flex;gap:4px;justify-content:flex-end}
-.rmt-fact button{white-space:nowrap;min-height:28px;font-size:11px;padding:2px 6px;border-radius:7px}
+@container files (max-width:690px){.rmt-fc-time{display:none}}
+@container files (max-width:490px){.rmt-fc-perm{display:none}}
+@container files (max-width:290px){.rmt-fc-size{display:none}}
+.rmt-svg{display:inline-block;flex:none;vertical-align:middle;pointer-events:none}
+.rmt-fm .rmt-ttool button,.rmt-file-menu button{display:inline-flex;gap:6px;align-items:center}
+.rmt-view{display:flex;gap:2px;border:1px solid var(--rmt-line);border-radius:9px;background:var(--rmt-soft);padding:2px}
+.rmt-view button{background:none;color:var(--rmt-muted);border:0;font-weight:600}
+.rmt-ttool .rmt-view button{min-height:28px;border-radius:6px;padding:4px 9px}
+.rmt-view button:hover,.rmt-view button[aria-pressed=true]{color:var(--rmt-accent);background:var(--rmt-surface);box-shadow:0 1px 3px #0206171a}
+.rmt-file-menu{z-index:1000;max-height:calc(100dvh - 16px)}
+.rmt-file-menu button{width:100%;gap:10px;color:inherit}
+.rmt-fname{display:flex;align-items:center;gap:8px;width:100%;background:transparent;border:0;color:inherit;font-size:13px;text-align:left;padding:2px 0}
+.rmt-entry-icon{display:inline-flex;flex:none;color:var(--rmt-muted)}
+.rmt-entry-icon[data-type=folder]{color:#d99a24;fill:#eab30824}
+.rmt-entry-icon[data-type=folder] svg{fill:inherit}
+.rmt-entry-icon[data-type=link]{color:#a879dc}
+.rmt-entry-icon[data-type=code]{color:#0da58c}
+.rmt-entry-icon[data-type=text]{color:#508deb}
+.rmt-entry-icon[data-type=image]{color:#d5659d}
+.rmt-entry-icon[data-type=archive]{color:#d47b41}
+.rmt-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(144px,1fr));gap:10px;padding:12px}
+@container files (max-width:174px){.rmt-grid{grid-template-columns:minmax(0,1fr)}}
+.rmt-tile{position:relative;border-radius:10px;border:1px solid var(--rmt-line)}
+.rmt-tile .rmt-fname{flex-direction:column;padding:20px 10px 12px;text-align:center;gap:9px}
+.rmt-tile-name{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;line-height:18px;height:36px;width:100%;overflow-wrap:anywhere}
+.rmt-tile .rmt-muted{font-size:12px}
+.rmt-fm .rmt-more{width:32px;height:32px;display:inline-grid;place-items:center}
+.rmt-tile .rmt-more{position:absolute;top:3px;right:3px}
+.rmt-tile,.rmt-ftable tbody tr{cursor:pointer;user-select:none}
+.rmt-tile:hover{background:var(--rmt-soft)}
+.rmt-fm [data-selected=true]{background:#3b82f619;outline:2px solid var(--rmt-accent);outline-offset:-2px}
 .rmt .rmt-editor{width:100%;height:clamp(180px,85dvh - 205px,680px);font-size:13px;color-scheme:dark;caret-color:#93c5fd;background:#090f1b;color:#dce9ff;border:1px solid #334155;border-radius:9px;resize:none;white-space:pre;overflow:auto;tab-size:4;line-height:1.65;padding:14px 16px}
 .rmt-editor-foot{border-top:1px solid var(--rmt-line);padding-top:10px}
 .rmt-editor-foot>div{margin-left:auto}
@@ -512,10 +529,10 @@ function Modal({ title, onClose, children, width }: { title: string; onClose: ()
     }, []);
     return (
         <dialog ref={ref} className="app-panel rmt-modal" aria-label={title} style={{ maxWidth: width }}
-            onCancel={onClose} onMouseDown={event => { if (event.target === event.currentTarget) onClose(); }}>
+            onCancel={e => { e.preventDefault(); onClose(); }} onMouseDown={event => { if (event.target === event.currentTarget) onClose(); }}>
             <div className="rmt-between rmt-modal-head">
                 <h2 style={{ margin: 0, fontSize: 17 }} title={title}>{title}</h2>
-                <button type="button" className="rmt-icon" onClick={onClose} aria-label="Close">✕</button>
+                <button type="button" className="rmt-icon" onClick={onClose} aria-label="Close"><Icon name="close" /></button>
             </div>
             <div className="rmt-body">{children}</div>
         </dialog>
@@ -714,7 +731,7 @@ function HostModal({ base, host, initial, folders, credentials, onClose, onSave 
                 </div>
                 <Field label="Notes"><textarea className="app-input" rows={3} maxLength={4000} value={draft.notes} onChange={e => set('notes', e.target.value)} /></Field>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <label style={{ display: 'flex', gap: 6, alignItems: 'center' }}><input type="checkbox" checked={draft.pinned} onChange={e => set('pinned', e.target.checked)} /> Pin ★</label>
+                    <label style={{ display: 'flex', gap: 6, alignItems: 'center' }}><input type="checkbox" checked={draft.pinned} onChange={e => set('pinned', e.target.checked)} /> Pin <Icon name="pin" /></label>
                     <div style={{ display: 'flex', gap: 8 }}>
                         <button type="button" className="app-secondary-button" onClick={onClose}>Cancel</button>
                         <button type="submit" className="app-primary-button" disabled={busy}>{busy ? 'Saving…' : 'Save host'}</button>
@@ -942,7 +959,7 @@ function HostCard({ host, selected, folder, contactName, ticketLabel, busy, onCo
                 <span className="rmt-badge rmt-tone" style={{ ...tone(ENV_COLOR[host.environment] ?? '#94a3b8'), borderRadius: 20 }}>{host.environment}</span>
             </div>
             <div>
-                <div style={{ fontWeight: 600, fontSize: 15, overflowWrap: 'anywhere' }}>{host.pinned ? '★ ' : ''}{host.name}</div>
+                <div style={{ fontWeight: 600, fontSize: 15, overflowWrap: 'anywhere' }}>{host.pinned && <Icon name="pin" size={14} />} {host.name}</div>
                 <div className="rmt-mono rmt-muted" style={{ overflowWrap: 'anywhere' }}>{effectiveUser(host) ? `${effectiveUser(host)}@` : ''}{host.hostname.includes(':') ? `[${bare(host.hostname)}]` : host.hostname}:{host.port}</div>
                 {host.lastBanner ? <div className="rmt-mono rmt-muted rmt-truncate rmt-banner" title={`Banner: ${host.lastBanner}`}>{host.lastBanner}</div> : null}
             </div>
@@ -960,7 +977,7 @@ function HostCard({ host, selected, folder, contactName, ticketLabel, busy, onCo
                 {host.protocol === 'ssh' ? <button type="button" className="app-secondary-button" disabled={busy} title="Launch your OS SSH client (ssh://)" onClick={onOsLaunch}>OS / CLI</button> : null}
                 <button type="button" className="app-secondary-button" onClick={onCopy}>Copy CLI</button>
                 <button type="button" className="app-secondary-button" disabled={busy} onClick={onProbe}>Probe</button>
-                <button type="button" className="app-secondary-button" aria-pressed={host.pinned} onClick={onPin}>{host.pinned ? 'Unpin ★' : 'Pin ★'}</button>
+                <button type="button" className="app-secondary-button" aria-pressed={host.pinned} onClick={onPin}><Icon name="pin" /> {host.pinned ? 'Unpin' : 'Pin'}</button>
                 <button type="button" className="app-secondary-button" onClick={onEdit}>Edit</button>
                 <button type="button" className="app-secondary-button rmt-danger" onClick={onDelete}>Delete</button>
                 {host.protocol === 'vnc' ? <button type="button" className="app-secondary-button" onClick={onDownloadVnc}>.vnc file</button> : null}
@@ -1828,7 +1845,7 @@ function TermView({ s, onOs, onCopyCli, onReconnect }: { s: TermSession; onOs: (
             {s.status === 'exited' ? (
                 <div className="rmt-term-end" role="status">
                     <span style={{ flex: 1 }}>Session ended{s.message ? ` — ${s.message}` : ''}</span>
-                    <button type="button" className="app-primary-button" style={{ padding: '3px 10px', fontSize: 12 }} onClick={onReconnect}>Reconnect</button>
+                    <button type="button" className="app-primary-button" style={{ padding: '3px 10px', fontSize: 12 }} onClick={onReconnect}><Icon name="refresh" /> Reconnect</button>
                 </div>
             ) : null}
         </div>
@@ -1925,7 +1942,7 @@ function SnippetRunModal({ snippet, onClose, onSend }: { snippet: Snippet; onClo
                     <Field key={name} label={`{{${name}}}`}><input spellCheck={false} className="app-input rmt-mono" value={values[name] ?? ''} placeholder={name} onChange={e => setValues(c => ({ ...c, [name]: e.target.value }))} /></Field>
                 ))}
             </div>
-            <div className="rmt-command"><div className="rmt-h rmt-mono">&gt;_ Command preview</div><pre className="rmt-pre rmt-mono" aria-label="Command preview">{text}</pre></div>
+            <div className="rmt-command"><div className="rmt-h rmt-mono"><Icon name="terminal" /> Command preview</div><pre className="rmt-pre rmt-mono" aria-label="Command preview">{text}</pre></div>
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, flexWrap: 'wrap' }}>
                 <button type="button" className="app-secondary-button" onClick={onClose}>Cancel</button>
                 <button type="button" className="app-secondary-button" disabled={unresolved} onClick={() => onSend(text, false)}>Insert (no Enter)</button>
@@ -1961,11 +1978,11 @@ function WorkspaceWelcome({ hosts, onQuick, onBrowse, onOpenHost, onOpenFiles }:
         .sort((a, b) => Number(b.pinned) - Number(a.pinned) || (Date.parse(b.lastConnectedAt ?? '') || 0) - (Date.parse(a.lastConnectedAt ?? '') || 0)).slice(0, 8), [hosts]);
     return (
         <div className="app-panel rmt-welcome">
-            <span className="rmt-pre rmt-mono" style={{ color: '#99f6e4', fontSize: 18, lineHeight: 1 }} aria-hidden="true">&gt;_</span>
+            <span className="rmt-pre rmt-mono" style={{ color: '#99f6e4', fontSize: 18, lineHeight: 1 }} aria-hidden="true"><Icon name="terminal" /></span>
             <h2 style={{ margin: 0, fontSize: 19 }}>Start an SSH or SFTP session</h2>
-            <p className="rmt-muted">Pick a host in the sidebar: <span className="rmt-mono">&gt;_</span> opens a terminal, <span aria-hidden="true">📁</span> opens the file manager. Sessions stay open while you switch views.</p>
+            <p className="rmt-muted">Pick a host in the sidebar: <span className="rmt-mono"><Icon name="terminal" /></span> opens a terminal, <span aria-hidden="true"><Icon name="folder" /></span> opens the file manager. Sessions stay open while you switch views.</p>
             <div className="rmt-pills">
-                <button type="button" className="app-primary-button" onClick={onQuick}>+ Quick Connect</button>
+                <button type="button" className="app-primary-button" onClick={onQuick}><Icon name="bolt" /> Quick Connect</button>
                 <button type="button" className="app-secondary-button" onClick={onBrowse}>All Hosts</button>
             </div>
             {recent.length > 0 ? (
@@ -1974,8 +1991,8 @@ function WorkspaceWelcome({ hosts, onQuick, onBrowse, onOpenHost, onOpenFiles }:
                     <div className="rmt-pills">
                         {recent.map(h => (
                             <span key={h.id} className="rmt-pill rmt-launch" style={{ display: 'inline-flex', gap: 6, alignItems: 'center' }}>
-                                <button type="button" style={{ background: 'transparent', border: 0, color: 'inherit', padding: 0 }} title={h.hostname} onClick={() => onOpenHost(h)}>{h.pinned ? '★ ' : '>_ '}{h.name}</button>
-                                <button type="button" className="rmt-icon" aria-label={`Files on ${h.name}`} title="Files" onClick={() => onOpenFiles(h)}>📁</button>
+                                <button type="button" style={{ background: 'transparent', border: 0, color: 'inherit', padding: 0 }} title={h.hostname} onClick={() => onOpenHost(h)}><Icon name={h.pinned ? 'pin' : 'terminal'} /> {h.name}</button>
+                                <button type="button" className="rmt-icon" aria-label={`Files on ${h.name}`} title="Files" onClick={() => onOpenFiles(h)}><Icon name="folder" /></button>
                             </span>
                         ))}
                     </div>
@@ -2044,7 +2061,7 @@ function TerminalWorkspace({ s, snippets, onReconnect, onFiles, onDuplicate, onO
                     <span className="rmt-muted rmt-mono" title="Terminal size">{active.term.cols} × {active.term.rows}</span>
                 </div>
                 <div className="rmt-toolgroup">
-                    <button type="button" className="app-secondary-button" title="Open the SFTP file manager (reuses this connection when it is live)" onClick={() => onFiles(active)}><span aria-hidden="true">📁</span> Files</button>
+                    <button type="button" className="app-secondary-button" title="Open the SFTP file manager (reuses this connection when it is live)" onClick={() => onFiles(active)}><span aria-hidden="true"><Icon name="folder" /></span> Files</button>
                     <select className="app-input" aria-label="Send snippet" value="" disabled={!active.live || sshSnippets.length === 0}
                         onChange={e => {
                             const sn = sshSnippets.find(x => x.id === e.target.value);
@@ -2054,8 +2071,8 @@ function TerminalWorkspace({ s, snippets, onReconnect, onFiles, onDuplicate, onO
                         <option value="">{sshSnippets.length === 0 ? 'No SSH snippets' : 'Send snippet…'}</option>
                         {sshSnippets.map(sn => <option key={sn.id} value={sn.id}>{sn.category} · {sn.name}{sn.variables.length ? ' …' : ''}</option>)}
                     </select>
-                    <button type="button" className="app-secondary-button" onClick={() => onReconnect(active)} disabled={active.status === 'connecting'}>Reconnect</button>
-                    <button type="button" className="app-secondary-button" title="Open another terminal session to this host" onClick={() => onDuplicate(active.host)}>Duplicate</button>
+                    <button type="button" className="app-secondary-button" onClick={() => onReconnect(active)} disabled={active.status === 'connecting'}><Icon name="refresh" /> Reconnect</button>
+                    <button type="button" className="app-secondary-button" title="Open another terminal session to this host" onClick={() => onDuplicate(active.host)}><Icon name="copy" /> Duplicate</button>
                     <button type="button" className="app-secondary-button" onClick={() => { active.clear(); active.handle?.focus(); }}>Clear</button>
                     <button type="button" className="app-secondary-button" onClick={() => void doCopy()} title="Copy selection (or the whole buffer). Ctrl+Shift+C">Copy</button>
                     <button type="button" className="app-secondary-button" onClick={() => void doPaste()} disabled={!active.live} title="Paste. Ctrl+Shift+V">Paste</button>
@@ -2087,6 +2104,10 @@ class SftpError extends Error {
     constructor(readonly status: number, readonly code: string) { super(code); }
 }
 const SFTP_ERROR: Record<string, string> = {
+    binary_file: 'This is a binary file. Use Download to save a copy.',
+    not_a_file: 'This path does not point to a file.', transfer_limit: 'Too many active transfers. Try again shortly.',
+    sftp_unsupported: 'This host does not support SFTP.', sftp_unavailable: 'SFTP is unavailable. Try reconnecting.',
+    sftp_timeout: 'The file operation timed out.', sftp_failed: 'The server could not complete the file operation.',
     not_found: 'That path was not found on the server.', no_such_file: 'That path was not found on the server.',
     permission_denied: 'Permission denied on the remote server.', file_too_large: 'That file is too large for this operation.',
     payload_too_large: 'That file is larger than the 25 MB upload limit.', not_text: 'That file does not look like text and cannot be edited here.',
@@ -2140,7 +2161,51 @@ const crumbsOf = (path: string) => {
     for (const part of path.split('/').filter(Boolean)) { acc += `/${part}`; out.push({ label: part, path: acc }); }
     return out;
 };
-const ENTRY_ICON: Record<FsEntry['kind'], string> = { dir: '📁', file: '📄', symlink: '🔗', other: '▫️' };
+const iconPaths = {
+    folder: 'M3 5a1 1 0 0 1 1-1h6l2 3h8a1 1 0 0 1 1 1v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z M3 10h18',
+    newFolder: 'M3 5a1 1 0 0 1 1-1h6l2 3h8a1 1 0 0 1 1 1v11H3Z M12 11v5m-2.5-2.5h5',
+    link: 'M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-2 2 M14 11a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l2-2',
+    file: 'M5 2h9l5 5v15H5Z M14 2v6h5',
+    code: 'm7 7-5 5 5 5m10-10 5 5-5 5M14 4l-4 16',
+    text: 'M5 2h9l5 5v15H5Z M14 2v6h5M9 12h6m-6 4h5',
+    image: 'M3 3h18v18H3Z M3 18l5-5 4 4 5-6 4 4 M10 8a2 2 0 1 1-4 0 2 2 0 1 1 4 0',
+    archive: 'M3 4h18v5H3Z M5 9v11h14V9 M10 13h4',
+    terminal: 'm4 6 6 6-6 6m9 0h7',
+    pin: 'M8 3h8l-1 8 4 4H5l4-4Z M12 15v7',
+    bolt: 'M14 2 4 14h7l-1 8 10-12h-7Z',
+    up: 'M12 20V4m-7 7 7-7 7 7',
+    home: 'M3 10 12 3l9 7v11h-6v-7H9v7H3Z',
+    refresh: 'M21 4v6h-6M3 20v-6h6M21 10a9 9 0 0 0-17-2m-1 6a9 9 0 0 0 17 2',
+    upload: 'M12 16V3m-5 5 5-5 5 5M3 15v6h18v-6',
+    download: 'M12 3v13m-5-5 5 5 5-5M3 15v6h18v-6',
+    edit: 'm4 16 13-13 4 4-13 13-5 1Z M14 6l4 4',
+    close: 'M6 6l12 12M6 18 18 6',
+    copy: 'M9 9h12v12H9Z M5 15H3V3h12v2',
+    trash: 'M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7',
+    more: 'M5 12h.4M12 12h.4M19 12h.4',
+    grid: 'M3 3h7v7H3ZM14 3h7v7h-7ZM3 14h7v7H3ZM14 14h7v7h-7Z',
+    list: 'M4 5h.5M4 12h.5M4 19h.5M9 5h12M9 12h12M9 19h12',
+    sidebar: 'M3 4h18v16H3ZM9 4v16',
+    right: 'm9 6 6 6-6 6', down: 'm6 9 6 6 6-6',
+    plus: 'M12 5v14M5 12h14',
+};
+type IconName = keyof typeof iconPaths;
+function Icon({ name, size = 16 }: { name: IconName; size?: number }) {
+    return <svg className="rmt-svg" aria-hidden="true" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+        <path d={iconPaths[name]} />
+    </svg>;
+}
+
+function EntryIcon({ entry, size }: { entry: FsEntry; size: number }) {
+    let name: IconName = 'file';
+    if (entry.kind === 'dir') name = 'folder';
+    else if (entry.kind === 'symlink') name = 'link';
+    else if (/\.(js|jsx|ts|tsx|py|rb|go|rs|sh|ps1|php|java|c|cpp|css|html|xml|sql|json|ya?ml|toml|ini|env|conf|config)$/i.test(entry.name)) name = 'code';
+    else if (/\.(txt|log|md|csv|pdf|docx?|rtf)$/i.test(entry.name)) name = 'text';
+    else if (/\.(png|jpe?g|webp|gif|svg|ico|bmp|avif)$/i.test(entry.name)) name = 'image';
+    else if (/\.(zip|tar|gz|tgz|xz|bz2|7z|rar|zst)$/i.test(entry.name)) name = 'archive';
+    return <span className="rmt-entry-icon" data-type={name}><Icon name={name} size={size} /></span>;
+}
 
 function NamePrompt({ title, label, initial, confirm, onSubmit, onClose }: {
     title: string; label: string; initial: string; confirm: string; onSubmit: (name: string) => Promise<void>; onClose: () => void;
@@ -2156,15 +2221,15 @@ function NamePrompt({ title, label, initial, confirm, onSubmit, onClose }: {
         try { await onSubmit(name); } catch (e) { setError(describeFs(e)); setBusy(false); }
     };
     return (
-        <Modal title={title} onClose={onClose} width={420}>
+        <Modal title={title} onClose={() => { if (!busy) onClose(); }} width={420}>
             <form onSubmit={submit} style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                 {error ? <Note kind="error">{error}</Note> : null}
                 <Field label={label}>
-                    <input className="app-input rmt-mono" value={value} maxLength={255} spellCheck={false} autoComplete="off" onFocus={e => e.currentTarget.select()} onChange={e => setValue(e.target.value)} />
+                    <input className="app-input rmt-mono" disabled={busy} value={value} maxLength={255} spellCheck={false} autoComplete="off" onFocus={e => e.currentTarget.select()} onChange={e => setValue(e.target.value)} />
                 </Field>
                 {value && !valid ? <span className="rmt-muted" style={{ fontSize: 12 }}>Names cannot be empty, “.”, “..”, or contain “/”.</span> : null}
                 <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-                    <button type="button" className="app-secondary-button" onClick={onClose}>Cancel</button>
+                    <button type="button" className="app-secondary-button" disabled={busy} onClick={onClose}>Cancel</button>
                     <button type="submit" className="app-primary-button" disabled={!valid || busy}>{busy ? 'Working…' : confirm}</button>
                 </div>
             </form>
@@ -2179,13 +2244,15 @@ function EditorModal({ file, onSave, onClose }: {
     const [saved, setSaved] = useState(file.content);
     const [error, setError] = useState(''); const [busy, setBusy] = useState(false); const [confirmClose, setConfirmClose] = useState(false);
     const dirty = content !== saved;
-    const bytes = new TextEncoder().encode(content).length;
+    // Textareas normalize newlines. Preserve CRLF when editing a Windows text file.
+    const output = file.content.includes('\r\n') ? content.replace(/\r?\n/g, '\r\n') : content;
+    const bytes = new TextEncoder().encode(output).length;
     const save = async () => {
-        if (busy) return;
+        if (busy || !dirty || bytes > EDIT_MAX) return;
         setBusy(true); setError('');
-        try { await onSave(content); setSaved(content); setConfirmClose(false); } catch (e) { setError(describeFs(e)); } finally { setBusy(false); }
+        try { await onSave(output); setSaved(content); setConfirmClose(false); } catch (e) { setError(describeFs(e)); } finally { setBusy(false); }
     };
-    const requestClose = () => { if (dirty && !confirmClose) { setConfirmClose(true); return; } onClose(); };
+    const requestClose = () => { if (busy) return; if (dirty) { setConfirmClose(true); return; } onClose(); };
     return (
         <Modal title={`Edit ${file.name}`} onClose={requestClose} width={920}>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}
@@ -2207,17 +2274,68 @@ function EditorModal({ file, onSave, onClose }: {
                         </div>
                     </Note>
                 ) : null}
-                <textarea className="app-input rmt-mono rmt-editor" aria-label={`Contents of ${file.name}`} value={content} spellCheck={false} wrap="off"
-                    onChange={e => setContent(e.target.value)} />
+                <textarea className="app-input rmt-mono rmt-editor" readOnly={busy} aria-label={`Contents of ${file.name}`} value={content} spellCheck={false} wrap="off"
+                    onChange={e => { setContent(e.target.value); setConfirmClose(false); }} />
                 <div className="rmt-between rmt-editor-foot">
-                    <span className="rmt-muted" style={{ fontSize: 12 }}>Ctrl / ⌘ + S to save</span>
+                    <span className="rmt-muted" style={{ fontSize: 12 }}>{bytes > EDIT_MAX ? 'Over the 512 KiB edit limit' : 'Ctrl / ⌘ + S to save'}</span>
                     <div style={{ display: 'flex', gap: 8 }}>
-                        <button type="button" className="app-secondary-button" onClick={requestClose}>Close</button>
-                        <button type="button" className="app-primary-button" disabled={busy || !dirty} onClick={() => void save()}>{busy ? 'Saving…' : 'Save'}</button>
+                        <button type="button" className="app-secondary-button" disabled={busy} onClick={requestClose}>Close</button>
+                        <button type="button" className="app-primary-button" disabled={busy || !dirty || bytes > EDIT_MAX} onClick={() => void save()}>{busy ? 'Saving…' : 'Save'}</button>
                     </div>
                 </div>
             </div>
         </Modal>
+    );
+}
+
+type FileMenu = { entry: FsEntry | null; x: number; y: number; anchor: HTMLElement };
+type FileAction = { icon: IconName; label: string; run: () => void };
+
+function FileActions({ menu, actions, close }: { menu: FileMenu; actions: FileAction[]; close: () => void }) {
+    const ref = useRef<HTMLDivElement>(null);
+    useLayoutEffect(() => {
+        const panel = ref.current!;
+        panel.showPopover?.();
+        const place = () => {
+            panel.style.left = Math.max(8, Math.min(menu.x, window.innerWidth - panel.offsetWidth - 8)) + 'px';
+            panel.style.top = Math.max(8, Math.min(menu.y, window.innerHeight - panel.offsetHeight - 8)) + 'px';
+        };
+        place();
+        panel.querySelector('button')?.focus({ preventScroll: true });
+        const outside = (e: Event) => { if (!(e.target instanceof Node && panel.contains(e.target))) close(); };
+        const escape = (e: KeyboardEvent) => {
+            if (e.key === 'Escape') { e.preventDefault(); close(); menu.anchor.focus({ preventScroll: true }); }
+        };
+        window.addEventListener('pointerdown', outside, true);
+        window.addEventListener('focusin', outside);
+        window.addEventListener('scroll', outside, true);
+        window.addEventListener('keydown', escape);
+        window.addEventListener('blur', close);
+        window.addEventListener('resize', place);
+        return () => {
+            window.removeEventListener('pointerdown', outside, true);
+            window.removeEventListener('focusin', outside);
+            window.removeEventListener('scroll', outside, true);
+            window.removeEventListener('keydown', escape);
+            window.removeEventListener('blur', close);
+            window.removeEventListener('resize', place);
+            panel.hidePopover?.();
+        };
+    }, [menu, close]);
+    return (
+        <div ref={ref} popover="manual" className="rmt-hmenu rmt-file-menu" role="group" aria-label={menu.entry?.name ?? 'Folder actions'}
+            onContextMenu={e => e.preventDefault()} onKeyDown={e => {
+                if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+                e.preventDefault();
+                const buttons = Array.from(e.currentTarget.querySelectorAll('button'));
+                const index = buttons.indexOf(e.target as HTMLButtonElement);
+                buttons[(index + (e.key === 'ArrowDown' ? 1 : -1) + buttons.length) % buttons.length]?.focus();
+            }}>
+            {actions.map(action => <button type="button" key={action.label} className={action.icon === 'trash' ? 'rmt-danger' : ''}
+                onClick={() => { close(); menu.anchor.focus({ preventScroll: true }); action.run(); }}>
+                <Icon name={action.icon} /> {action.label}
+            </button>)}
+        </div>
     );
 }
 
@@ -2235,29 +2353,47 @@ function FileManagerView({ s, onTerminal, onReconnect }: { s: TermSession; onTer
     const [busy, setBusy] = useState('');
     const fileRef = useRef<HTMLInputElement>(null);
     const reqRef = useRef(0);
+    const [view, setView] = useState<'list' | 'grid'>(() => {
+        try { return localStorage.getItem('rmt_fm_view') === 'grid' ? 'grid' : 'list'; } catch { return 'list'; }
+    });
+    const changeView = (next: 'list' | 'grid') => {
+        setView(next);
+        try { localStorage.setItem('rmt_fm_view', next); } catch { /* Storage is optional. */ }
+    };
+    const [selected, setSelected] = useState<string | null>(null);
+    const [menu, setMenu] = useState<FileMenu | null>(null);
+    const closeMenu = useCallback(() => setMenu(null), []);
+    const locked = !ready || loading || !!busy;
 
     const guard = useCallback(async <T,>(work: () => Promise<T>): Promise<T> => {
-        try { return await work(); } catch (e) { if (isGone(e)) s.expire(); throw e; }
-    }, [s]);
-    const fail = useCallback((e: unknown) => { if (isGone(e)) { s.expire(); return; } setError(describeFs(e)); }, [s]);
+        try { return await work(); } catch (e) { if (isGone(e) && sid === s.sessionId) s.expire(); throw e; }
+    }, [s, sid]);
+    const fail = useCallback((e: unknown) => {
+        if (sid !== s.sessionId) return;
+        if (isGone(e)) { s.expire(); return; }
+        setError(describeFs(e));
+    }, [s, sid]);
 
     const load = useCallback(async (path?: string) => {
-        if (!sid) return;
+        if (!sid || sid !== s.sessionId) return;
         const id = ++reqRef.current;
-        setLoading(true); setError('');
+        setLoading(true); setError(''); setMenu(null); setDragging(false);
         try {
             const res = await sftpCall(sid, 'list', path ? { path } : {});
             const list = await res.json() as FsList;
             if (id !== reqRef.current) return;
             setData({ ...list, entries: Array.isArray(list.entries) ? list.entries : [] });
+            if (s.fmPath !== list.path) { setFilter(''); setSelected(null); }
+            else setSelected(old => list.entries?.some(entry => entry.path === old) ? old : null);
             s.fmPath = list.path;
             if (!path && !s.fmHome) s.fmHome = list.path;
-            setFilter(''); setPathText(null);
+            setPathText(null);
         } catch (e) { if (id === reqRef.current) fail(e); } finally { if (id === reqRef.current) setLoading(false); }
     }, [sid, s, fail]);
 
     useEffect(() => {
-        if (ready) void load(s.fmPath || undefined); else { reqRef.current++; setData(null); }
+        if (ready) void load(s.fmPath || undefined); else { setData(null); setMenu(null); setDialog(null); setLoading(false); setDragging(false); }
+        return () => { reqRef.current++; };
     }, [ready, sid, load, s]);
     useEffect(() => { if (!notice) return undefined; const t = setTimeout(() => setNotice(''), 3500); return () => clearTimeout(t); }, [notice]);
 
@@ -2278,23 +2414,29 @@ function FileManagerView({ s, onTerminal, onReconnect }: { s: TermSession; onTer
     const refresh = () => void load(cwd || undefined);
 
     const upload = async (files: File[]) => {
-        if (!sid || !data || files.length === 0) return;
+        if (locked || !sid || !data || files.length === 0) return;
         setBusy('upload'); setError('');
         let done = 0;
+        const failures: string[] = [];
         for (const file of files) {
-            if (file.size > UPLOAD_MAX) { setError(`${file.name} is larger than the 25 MB upload limit.`); continue; }
+            if (file.size > UPLOAD_MAX) { failures.push(`${file.name} exceeds 25 MB.`); continue; }
             try {
                 setNotice(`Uploading ${file.name}…`);
                 await sftpCall(sid, 'upload', { path: joinPath(data.path, file.name) }, { method: 'POST', headers: { 'content-type': 'application/octet-stream' }, body: file });
                 done++;
-            } catch (e) { fail(e); break; }
+            } catch (e) {
+                if (isGone(e)) { fail(e); break; }
+                failures.push(`${file.name}: ${describeFs(e)}`);
+            }
         }
         setBusy('');
-        if (done > 0) { setNotice(`Uploaded ${done} file${done === 1 ? '' : 's'}.`); await load(data.path); }
+        setNotice(done ? `Uploaded ${done} of ${files.length} file${files.length === 1 ? '' : 's'}.` : '');
+        if (done) await load(data.path);
+        if (failures.length) setError(previous => [previous, failures[0], failures.length > 1 ? `Plus ${failures.length - 1} more failures.` : ''].filter(Boolean).join(' '));
     };
     const downloadEntry = async (entry: FsEntry) => {
         if (!sid) return;
-        setBusy(`dl:${entry.path}`);
+        setBusy(`dl:${entry.path}`); setError('');
         try {
             const res = await sftpCall(sid, 'download', { path: entry.path }, { headers: { accept: '*/*' } });
             saveBlob(await res.blob(), entry.name);
@@ -2308,41 +2450,107 @@ function FileManagerView({ s, onTerminal, onReconnect }: { s: TermSession; onTer
         try {
             const res = await sftpCall(sid, 'download', { path: entry.path, inline: '1' });
             const r = await res.json() as { path?: string; name?: string; content?: unknown };
+            if (sid !== s.sessionId) return;
             if (typeof r.content !== 'string') throw new SftpError(415, 'not_text');
             setEditor({ path: r.path || entry.path, name: r.name || entry.name, content: r.content });
         } catch (e) { fail(e); } finally { setBusy(''); }
     };
-    const clickEntry = (entry: FsEntry) => {
+    const openEntry = (entry: FsEntry) => {
+        if (locked) return;
+        setSelected(entry.path);
+        setError('');
         if (entry.kind === 'dir' || entry.kind === 'symlink') void load(entry.path);
         else if (entry.kind === 'file') void openEditor(entry);
     };
 
     const onDrop = (event: DragEvent<HTMLDivElement>) => {
         event.preventDefault(); setDragging(false);
-        if (!ready || busy === 'upload') return;
+        if (locked || !data) return;
+        if (Array.from(event.dataTransfer.items ?? []).some(item => item.webkitGetAsEntry?.()?.isDirectory)) {
+            setError('Drop individual files. Folder uploads are not supported.'); return;
+        }
         void upload([...event.dataTransfer.files]);
     };
 
     const sessionMsg = s.status === 'connecting' ? `Connecting to ${s.target}…`
         : s.status === 'auth' ? (s.hostKey ? 'Waiting for host key confirmation…' : 'Waiting for sign-in…') : '';
     const ended = s.status === 'exited' || s.status === 'error';
-    const canEdit = (e: FsEntry) => e.kind === 'file' && e.size <= EDIT_MAX;
+    const showMenu = (entry: FsEntry | null, x: number, y: number, anchor: HTMLElement) => {
+        if (locked || !data) return;
+        setSelected(entry?.path ?? null);
+        setMenu({ entry, x, y, anchor });
+    };
+    const actions: FileAction[] = [];
+    if (menu?.entry) {
+        const entry = menu.entry;
+        if (entry.kind === 'dir' || entry.kind === 'symlink') actions.push({ icon: 'folder', label: 'Open', run: () => openEntry(entry) });
+        if (entry.kind === 'file' && entry.size <= EDIT_MAX) actions.push({ icon: 'edit', label: 'Edit', run: () => openEntry(entry) });
+        if (entry.kind === 'file' || entry.kind === 'symlink') actions.push({ icon: 'download', label: 'Download', run: () => void downloadEntry(entry) });
+        actions.push(
+            { icon: 'copy', label: 'Copy path', run: () => void copyText(entry.path).then(ok => ok ? setNotice('Path copied.') : setError('Could not copy the path.')) },
+            { icon: 'edit', label: 'Rename', run: () => setDialog({ kind: 'rename', entry }) },
+            { icon: 'trash', label: 'Delete', run: () => setDialog({ kind: 'delete', entry }) },
+        );
+    } else if (menu) {
+        const next = view === 'grid' ? 'list' : 'grid';
+        actions.push(
+            { icon: 'newFolder', label: 'New folder', run: () => setDialog({ kind: 'mkdir' }) },
+            { icon: 'upload', label: 'Upload file', run: () => fileRef.current?.click() },
+            { icon: 'refresh', label: 'Refresh', run: refresh },
+            { icon: next, label: next === 'grid' ? 'Grid view' : 'List view', run: () => changeView(next) },
+        );
+    }
+    const itemProps = (entry: FsEntry) => ({
+        'data-selected': selected === entry.path,
+        onClick: (e: ReactMouseEvent<HTMLElement>) => {
+            e.stopPropagation();
+            if (!locked) { setSelected(entry.path); e.currentTarget.querySelector('button')?.focus({ preventScroll: true }); }
+        },
+        onDoubleClick: () => openEntry(entry),
+        onContextMenu: (e: ReactMouseEvent<HTMLElement>) => {
+            e.preventDefault(); e.stopPropagation();
+            showMenu(entry, e.clientX, e.clientY, e.currentTarget.querySelector('button')!);
+        },
+    });
+    const itemName = (entry: FsEntry) => (
+        <button type="button" className="rmt-fname" disabled={locked} title={entry.name} aria-pressed={selected === entry.path}
+            onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); if (!e.repeat) openEntry(entry); } }}>
+            <EntryIcon entry={entry} size={view === 'grid' ? 40 : 19} />
+            <span className={view === 'grid' ? 'rmt-tile-name' : 'rmt-truncate'} style={{ fontWeight: entry.kind === 'dir' ? 600 : 400 }}>{entry.name}</span>
+            {view === 'grid' && <span className="rmt-muted">{entry.kind === 'dir' ? 'Folder' : entry.kind === 'symlink' ? 'Symlink' : fmtSize(entry.size)}</span>}
+        </button>
+    );
+    const more = (entry: FsEntry) => (
+        <button type="button" className="rmt-icon rmt-more" disabled={locked} aria-label={`Actions for ${entry.name}`} aria-expanded={menu?.entry === entry}
+            onDoubleClick={e => e.stopPropagation()} onClick={e => {
+                e.stopPropagation();
+                const rect = e.currentTarget.getBoundingClientRect();
+                showMenu(entry, rect.left, rect.bottom, e.currentTarget);
+            }}><Icon name="more" size={19} /></button>
+    );
 
     return (
         <div className="rmt-fm">
             <div className="rmt-ttool">
                 <div className="rmt-toolgroup">
-                    <span className="rmt-mono rmt-truncate" style={{ maxWidth: 'min(100%,320px)', fontWeight: 600 }} title={s.target}><span aria-hidden="true">📁 </span>{s.target}</span>
+                    <span className="rmt-mono rmt-truncate" style={{ maxWidth: 'min(100%,320px)', fontWeight: 600 }} title={s.target}><span aria-hidden="true"><Icon name="folder" /> </span>{s.target}</span>
                     <span className="rmt-badge rmt-tone" style={tone(STATUS_COLOR[s.status])}>{STATUS_LABEL[s.status]}</span>
                 </div>
                 <div className="rmt-toolgroup">
-                    <button type="button" className="app-secondary-button" disabled={!ready || !data?.parentPath || cwd === '/'} title="Parent folder" onClick={() => data?.parentPath && void load(data.parentPath)}>↑ Up (..)</button>
-                    <button type="button" className="app-secondary-button" disabled={!ready} title="Home folder" onClick={() => void load(s.fmHome || '~')}>~ Home</button>
-                    <button type="button" className="app-secondary-button" disabled={!ready || loading} onClick={refresh}>↻ Refresh</button>
-                    <button type="button" className="app-secondary-button" disabled={!ready || !data} onClick={() => setDialog({ kind: 'mkdir' })}>+ New Folder</button>
-                    <button type="button" className="app-secondary-button" disabled={!ready || !data || busy === 'upload'} onClick={() => fileRef.current?.click()}>{busy === 'upload' ? 'Uploading…' : '⬆ Upload File'}</button>
+                    <button type="button" className="app-secondary-button" disabled={locked || !data?.parentPath} title="Parent folder" onClick={() => data?.parentPath && void load(data.parentPath)}><Icon name="up" /> Up</button>
+                    <button type="button" className="app-secondary-button" disabled={locked} title="Home folder" onClick={() => void load(s.fmHome || undefined)}><Icon name="home" /> Home</button>
+                    <button type="button" className="app-secondary-button" disabled={locked} onClick={refresh}><Icon name="refresh" /> Refresh</button>
+                    <button type="button" className="app-secondary-button" disabled={locked || !data} onClick={() => setDialog({ kind: 'mkdir' })}><Icon name="newFolder" /> New folder</button>
+                    <button type="button" className="app-secondary-button" disabled={locked || !data} onClick={() => fileRef.current?.click()}><Icon name="upload" /> {busy === 'upload' ? 'Uploading…' : 'Upload file'}</button>
+                    <div className="rmt-view" role="group" aria-label="File view">
+                        {(['list', 'grid'] as const).map(mode => (
+                            <button type="button" key={mode} aria-pressed={view === mode} onClick={() => changeView(mode)}>
+                                <Icon name={mode} /> {mode === 'list' ? 'List' : 'Grid'}
+                            </button>
+                        ))}
+                    </div>
                     <input ref={fileRef} type="file" multiple hidden onChange={e => { const list = [...(e.target.files ?? [])]; e.target.value = ''; void upload(list); }} />
-                    {s.host.protocol === 'ssh' ? <button type="button" className="app-secondary-button" onClick={() => onTerminal(s.host)}><span className="rmt-mono" aria-hidden="true">&gt;_</span> Terminal</button> : null}
+                    {s.host.protocol === 'ssh' ? <button type="button" className="app-secondary-button" onClick={() => onTerminal(s.host)}><span className="rmt-mono" aria-hidden="true"><Icon name="terminal" /></span> Terminal</button> : null}
                 </div>
             </div>
 
@@ -2352,34 +2560,37 @@ function FileManagerView({ s, onTerminal, onReconnect }: { s: TermSession; onTer
                         {cwd ? crumbsOf(cwd).map((c, i) => (
                             <span key={c.path} style={{ display: 'inline-flex', alignItems: 'center' }}>
                                 {i > 1 ? <span className="rmt-muted" aria-hidden="true">/</span> : null}
-                                <button type="button" className="rmt-mono" title={c.path} onClick={() => void load(c.path)} aria-current={c.path === cwd ? 'page' : undefined}>{c.label}</button>
+                                <button type="button" className="rmt-mono" disabled={locked} title={c.path} onClick={() => void load(c.path)} aria-current={c.path === cwd ? 'page' : undefined}>{c.label}</button>
                             </span>
-                        )) : <span className="rmt-muted rmt-mono" style={{ fontSize: 12 }}>{ready ? 'Loading…' : 'Not connected'}</span>}
+                        )) : <span className="rmt-muted rmt-mono" style={{ fontSize: 12 }}>{!ready ? 'Not connected' : loading ? 'Loading…' : 'No folder loaded'}</span>}
                     </nav>
                 ) : (
                     <form className="rmt-path-edit" onSubmit={e => {
                         e.preventDefault();
                         const path = pathText.trim();
-                        if (path) void load(path); else setPathText(null);
+                        if (!locked && path) void load(path); else setPathText(null);
                     }}>
                         <input className="app-input rmt-mono" aria-label="Path" spellCheck={false} autoFocus value={pathText}
                             onChange={e => setPathText(e.target.value)} onFocus={e => e.currentTarget.select()}
                             onKeyDown={e => { if (e.key === 'Escape') { e.preventDefault(); setPathText(null); } }} />
-                        <button className="app-secondary-button" type="submit" disabled={!ready || loading}>Go</button>
+                        <button className="app-secondary-button" type="submit" disabled={locked}>Go</button>
                     </form>
                 )}
-                <button type="button" className="app-secondary-button" disabled={!ready} aria-pressed={pathText !== null} title="Type a path" onClick={() => setPathText(pathText === null ? cwd : null)}>{pathText === null ? '✎ Path' : '✕ Cancel'}</button>
-                <input className="app-input" type="search" placeholder="Filter files…" aria-label="Filter current folder" value={filter} onChange={e => setFilter(e.target.value)} />
+                <button type="button" className="app-secondary-button" disabled={!ready} aria-pressed={pathText !== null} title="Type a path" onClick={() => setPathText(pathText === null ? cwd : null)}><Icon name={editingPath ? 'close' : 'edit'} /> {editingPath ? 'Cancel' : 'Path'}</button>
+                <input className="app-input" type="search" placeholder="Filter files…" aria-label="Filter current folder" value={filter} onChange={e => { setSelected(null); setFilter(e.target.value); }} />
             </div>
 
             {error ? <Note kind="error">{error}</Note> : null}
             {notice ? <Note kind="info">{notice}</Note> : null}
+            {busy && busy !== 'upload' && <span className="rmt-muted" role="status">{busy.startsWith('dl:') ? 'Downloading…' : busy === 'delete' ? 'Deleting…' : 'Opening file…'}</span>}
             {data?.truncated ? <Note kind="info">This folder is large — only the first entries are listed. Use the filter or open a sub-folder.</Note> : null}
 
             <div className={`app-panel rmt-fm-list${dragging ? ' rmt-drop-active' : ''}`}
-                onDragOver={e => { if ([...e.dataTransfer.types].includes('Files')) { e.preventDefault(); setDragging(ready && !!data && busy !== 'upload'); } }}
+                onDragOver={e => { if ([...e.dataTransfer.types].includes('Files')) { e.preventDefault(); setDragging(!locked && !!data); } }}
                 onDragLeave={e => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragging(false); }}
-                onDrop={onDrop}>
+                onClick={() => setSelected(null)}
+                onContextMenu={e => { e.preventDefault(); showMenu(null, e.clientX, e.clientY, e.currentTarget); }}
+                onDrop={onDrop} tabIndex={-1} aria-busy={loading || !!busy}>
                 <div className="rmt-fm-scroll" key={cwd}>
                     {!ready ? (
                         <div className="rmt-empty" role={ended ? 'alert' : 'status'}>
@@ -2387,41 +2598,39 @@ function FileManagerView({ s, onTerminal, onReconnect }: { s: TermSession; onTer
                             {ended ? (
                                 <>
                                     <p style={{ margin: '0 0 10px' }}>{s.message || 'The file session is not connected.'}</p>
-                                    <button type="button" className="app-primary-button" onClick={() => onReconnect(s)}>Reconnect</button>
+                                    <button type="button" className="app-primary-button" onClick={() => onReconnect(s)}><Icon name="refresh" /> Reconnect</button>
                                 </>
                             ) : null}
                         </div>
+                    ) : loading ? (
+                        <p className="rmt-empty" role="status">Loading folder…</p>
                     ) : !data ? (
-                        <p className="rmt-empty" role="status">{loading ? 'Loading folder…' : 'No folder loaded.'}</p>
+                        <div className="rmt-empty"><button type="button" className="app-secondary-button" onClick={refresh}>Retry</button></div>
+                    ) : entries.length === 0 ? (
+                        <p className="rmt-empty" role="status">{data.entries.length ? 'No entries match the filter.' : 'This folder is empty. Drop files here to upload.'}</p>
+                    ) : view === 'grid' ? (
+                        <div className="rmt-grid">
+                            {entries.map(entry => (
+                                <div key={entry.path} className="rmt-tile" {...itemProps(entry)}>
+                                    {itemName(entry)}{more(entry)}
+                                </div>
+                            ))}
+                        </div>
                     ) : (
-                        <table className="rmt-ftable" aria-busy={loading}>
+                        <table className="rmt-ftable">
                             <thead>
-                                <tr><th>Name</th><th className="rmt-fc-size">Size</th><th className="rmt-fc-hide rmt-fc-perm">Permissions</th><th className="rmt-fc-hide rmt-fc-time">Modified</th><th className="rmt-fc-act">Actions</th></tr>
+                                <tr><th>Name</th><th className="rmt-fc-size">Size</th><th className="rmt-fc-perm">Permissions</th><th className="rmt-fc-time">Modified</th><th className="rmt-fc-act"><span className="rmt-sr">Actions</span></th></tr>
                             </thead>
                             <tbody>
-                                {entries.map(e => (
-                                    <tr key={e.path}>
-                                        <td>
-                                            <button type="button" className="rmt-fname" disabled={e.kind === 'other'} title={e.path} onClick={() => clickEntry(e)} onDoubleClick={() => { if (e.kind === 'dir') void load(e.path); }}>
-                                                <span aria-hidden="true">{ENTRY_ICON[e.kind]}</span>
-                                                <span className="rmt-truncate" style={{ fontWeight: e.kind === 'dir' ? 600 : 400 }}>{e.name}</span>
-                                                {busy === `ed:${e.path}` ? <span className="rmt-muted" style={{ fontSize: 11 }}>opening…</span> : null}
-                                            </button>
-                                        </td>
-                                        <td className="rmt-fc-size rmt-mono">{e.kind === 'dir' ? '—' : fmtSize(e.size)}</td>
-                                        <td className="rmt-fc-hide rmt-fc-perm rmt-mono">{permsOf(e)}</td>
-                                        <td className="rmt-fc-hide rmt-fc-time rmt-mono"><time>{fmtTime(e.mtime)}</time></td>
-                                        <td className="rmt-fc-act">
-                                            <div className="rmt-fact">
-                                                {canEdit(e) ? <button type="button" className="app-secondary-button" disabled={busy !== ''} onClick={() => void openEditor(e)}>Edit</button> : null}
-                                                {e.kind === 'file' || e.kind === 'symlink' ? <button type="button" className="app-secondary-button" disabled={busy === `dl:${e.path}`} onClick={() => void downloadEntry(e)}>Download</button> : null}
-                                                <button type="button" className="app-secondary-button" onClick={() => setDialog({ kind: 'rename', entry: e })}>Rename</button>
-                                                <button type="button" className="app-secondary-button rmt-danger" onClick={() => setDialog({ kind: 'delete', entry: e })}>Delete</button>
-                                            </div>
-                                        </td>
+                                {entries.map(entry => (
+                                    <tr key={entry.path} {...itemProps(entry)}>
+                                        <td>{itemName(entry)}</td>
+                                        <td className="rmt-fc-size rmt-mono">{entry.kind === 'dir' ? '—' : fmtSize(entry.size)}</td>
+                                        <td className="rmt-fc-perm rmt-mono">{permsOf(entry)}</td>
+                                        <td className="rmt-fc-time rmt-mono">{fmtTime(entry.mtime)}</td>
+                                        <td className="rmt-fc-act">{more(entry)}</td>
                                     </tr>
                                 ))}
-                                {entries.length === 0 ? <tr><td colSpan={5} className="rmt-empty">{data.entries.length === 0 ? 'This folder is empty. Drop files here to upload.' : 'No entries match the filter.'}</td></tr> : null}
                             </tbody>
                         </table>
                     )}
@@ -2430,6 +2639,7 @@ function FileManagerView({ s, onTerminal, onReconnect }: { s: TermSession; onTer
             </div>
             <div className="rmt-muted" style={{ fontSize: 12 }}>{data ? `${data.entries.length} item${data.entries.length === 1 ? '' : 's'}` : ''}{data ? ' · ' : ''}Upload limit 25 MB · Edit limit 512 KiB</div>
 
+            {menu && <FileActions menu={menu} actions={actions} close={closeMenu} />}
             {dialog?.kind === 'mkdir' && data ? (
                 <NamePrompt title="New folder" label={`Folder name (in ${data.path})`} initial="" confirm="Create" onClose={() => setDialog(null)}
                     onSubmit={async name => { await guard(() => sftpPost(sid!, 'mkdir', { path: joinPath(data.path, name) })); setDialog(null); setNotice(`Created ${name}.`); await load(data.path); }} />
@@ -2444,20 +2654,24 @@ function FileManagerView({ s, onTerminal, onReconnect }: { s: TermSession; onTer
             ) : null}
             {dialog?.kind === 'delete' && data ? (
                 <Modal title="Confirm delete" onClose={() => setDialog(null)} width={440}>
-                    <p style={{ margin: 0, overflowWrap: 'anywhere' }}>Delete {dialog.entry.kind === 'dir' ? 'folder' : 'file'} <strong className="rmt-mono">{dialog.entry.path}</strong>?{dialog.entry.kind === 'dir' ? ' Its contents will be removed.' : ''} This cannot be undone.</p>
+                    <p style={{ margin: 0, overflowWrap: 'anywhere' }}>Delete {dialog.entry.kind === 'dir' ? 'folder' : 'file'} <strong className="rmt-mono">{dialog.entry.path}</strong>?{dialog.entry.kind === 'dir' ? ' Only empty folders can be deleted.' : ''} This cannot be undone.</p>
                     <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
                         <button type="button" className="app-secondary-button" data-cancel onClick={() => setDialog(null)}>Cancel</button>
                         <button type="button" className="app-primary-button" style={{ background: '#dc2626' }} onClick={() => {
-                            const entry = dialog.entry; setDialog(null);
+                            const entry = dialog.entry; setDialog(null); setBusy('delete');
                             void guard(() => sftpPost(sid!, 'delete', { path: entry.path, kind: entry.kind === 'dir' ? 'dir' : 'file' }))
-                                .then(() => { setNotice(`Deleted ${entry.name}.`); return load(data.path); }).catch(fail);
+                                .then(() => { setNotice(`Deleted ${entry.name}.`); return load(data.path); }).catch(fail).finally(() => setBusy(''));
                         }}>Delete</button>
                     </div>
                 </Modal>
             ) : null}
             {editor ? (
                 <EditorModal file={editor} onClose={() => { setEditor(null); refresh(); }}
-                    onSave={async content => { await guard(() => sftpPost(sid!, 'upload', { path: editor.path, content })); setNotice(`Saved ${editor.name}.`); }} />
+                    onSave={async content => {
+                        if (!ready || !sid) throw new SftpError(410, 'session_closed');
+                        await guard(() => sftpPost(sid, 'upload', { path: editor.path, content }));
+                        setNotice(`Saved ${editor.name}.`);
+                    }} />
             ) : null}
         </div>
     );
@@ -2494,19 +2708,19 @@ function WorkspaceBar({ tabs, activeKey, view, sideOpen, onToggleSide, onSelect,
     }, [activeKey, view, tabs.length]);
     return (
         <div className="rmt-wsbar">
-            {!sideOpen ? <button type="button" className="rmt-pill" aria-label="Show hosts sidebar" title="Show hosts sidebar" onClick={onToggleSide}>☰ Hosts</button> : null}
+            {!sideOpen ? <button type="button" className="rmt-pill" aria-label="Show hosts sidebar" title="Show hosts sidebar" onClick={onToggleSide}><Icon name="sidebar" /> Hosts</button> : null}
             <div ref={stripRef} className="rmt-sess" role="tablist" aria-label="Open sessions">
                 {tabs.map(x => (
                     <div key={x.key} className="rmt-stab" role="tab" aria-selected={view === 'workspace' && x.key === activeKey}>
                         <button type="button" className="rmt-stab-main" onClick={() => onSelect(x.key)} title={`${x.mode === 'sftp' ? 'Files' : 'Terminal'} · ${x.target} · ${STATUS_LABEL[x.status]}${x.title ? ` · ${x.title}` : ''}`}>
-                            <span className="rmt-mode"><span aria-hidden="true">{x.mode === 'sftp' ? '📁' : '>_'}</span> {x.mode === 'sftp' ? 'Files' : 'Terminal'}</span>
+                            <span className="rmt-mode"><span aria-hidden="true"><Icon name={x.mode === 'sftp' ? 'folder' : 'terminal'} /></span> {x.mode === 'sftp' ? 'Files' : 'Terminal'}</span>
                             <span className={`rmt-dot${x.status === 'connecting' || x.status === 'auth' ? ' rmt-pulse' : ''}`} style={{ background: STATUS_COLOR[x.status] }} />
                             <span className="rmt-stab-name">{x.host.name}</span>
                             <span className="rmt-sr">{STATUS_LABEL[x.status]}</span>
                             {x.mode === 'ssh' && x.title ? <span className="rmt-stab-sub rmt-truncate">{x.title}</span> : null}
                         </button>
-                        {x.status === 'exited' || x.status === 'error' ? <button type="button" className="rmt-icon" aria-label={`Reconnect ${x.host.name}`} title="Reconnect" onClick={() => onReconnect(x)}>↻</button> : null}
-                        <button type="button" className="rmt-icon" aria-label={`Close ${x.mode === 'sftp' ? 'files' : 'terminal'} ${x.host.name}`} title="Close tab" onClick={() => onClose(x.key)}>×</button>
+                        {x.status === 'exited' || x.status === 'error' ? <button type="button" className="rmt-icon" aria-label={`Reconnect ${x.host.name}`} title="Reconnect" onClick={() => onReconnect(x)}><Icon name="refresh" /></button> : null}
+                        <button type="button" className="rmt-icon" aria-label={`Close ${x.mode === 'sftp' ? 'files' : 'terminal'} ${x.host.name}`} title="Close tab" onClick={() => onClose(x.key)}><Icon name="close" /></button>
                     </div>
                 ))}
             </div>
@@ -2623,15 +2837,15 @@ function HostsSidebar({ hosts, folders, openHosts, activeHostId, busy, onCollaps
                         title={`${h.name}\n${statusOf(h).label} · ${h.protocol.toUpperCase()} ${bare(h.hostname)}:${h.port}`}>
                         <StatusDot host={h} />
                         <span className="rmt-hname">
-                            <span className="rmt-truncate">{h.pinned ? '★ ' : ''}{h.name}</span>
+                            <span className="rmt-truncate">{h.pinned && <Icon name="pin" size={14} />} {h.name}</span>
                             <span className="rmt-hsub rmt-mono rmt-truncate">{sub}</span>
                         </span>
                         {h.protocol !== 'ssh' ? <span className="rmt-ptag rmt-tone" style={tone(PROTOCOL_COLOR[h.protocol])}>{h.protocol.toUpperCase()}</span> : null}
                     </button>
                     <span className="rmt-hact">
-                        {h.protocol === 'ssh' ? <button type="button" className="rmt-icon rmt-mono" aria-label={`Open terminal for ${h.name}`} title="Terminal" onClick={() => onTerminal(h)}>&gt;_</button> : null}
-                        {h.protocol === 'ssh' || h.protocol === 'sftp' ? <button type="button" className="rmt-icon" aria-label={`Open files for ${h.name}`} title="Files" onClick={() => onFiles(h)}>📁</button> : null}
-                        <button type="button" className="rmt-icon" aria-label={`More actions for ${h.name}`} aria-expanded={menuOpen} title="Edit / Launch / Probe" onClick={e => setMenu(menuOpen ? null : { key, anchor: e.currentTarget })}>⋯</button>
+                        {h.protocol === 'ssh' ? <button type="button" className="rmt-icon rmt-mono" aria-label={`Open terminal for ${h.name}`} title="Terminal" onClick={() => onTerminal(h)}><Icon name="terminal" /></button> : null}
+                        {h.protocol === 'ssh' || h.protocol === 'sftp' ? <button type="button" className="rmt-icon" aria-label={`Open files for ${h.name}`} title="Files" onClick={() => onFiles(h)}><Icon name="folder" /></button> : null}
+                        <button type="button" className="rmt-icon" aria-label={`More actions for ${h.name}`} aria-expanded={menuOpen} title="Edit / Launch / Probe" onClick={e => setMenu(menuOpen ? null : { key, anchor: e.currentTarget })}><Icon name="more" /></button>
                     </span>
                 </div>
                 {menuOpen ? (
@@ -2639,7 +2853,7 @@ function HostsSidebar({ hosts, folders, openHosts, activeHostId, busy, onCollaps
                         <button type="button" className="app-secondary-button" onClick={pick(onEditHost)}>Edit</button>
                         <button type="button" className="app-secondary-button" disabled={busy === `c:${h.id}`} onClick={pick(onLaunch)}>{h.protocol === 'ssh' ? 'Launch (OS SSH)' : h.protocol === 'rdp' ? 'Launch (.rdp)' : 'Launch'}</button>
                         <button type="button" className="app-secondary-button" disabled={busy === `p:${h.id}`} onClick={pick(onProbe)}>{busy === `p:${h.id}` ? 'Probing…' : 'Probe'}</button>
-                        <button type="button" className="app-secondary-button" onClick={pick(onPin)}>{h.pinned ? 'Unpin ★' : 'Pin ★'}</button>
+                        <button type="button" className="app-secondary-button" onClick={pick(onPin)}><Icon name="pin" /> {h.pinned ? 'Unpin' : 'Pin'}</button>
                         <button type="button" className="app-secondary-button" onClick={pick(onCopyCli)}>Copy CLI</button>
                         <button type="button" className="app-secondary-button rmt-danger" onClick={pick(onDeleteHost)}>Delete</button>
                     </div>
@@ -2651,9 +2865,9 @@ function HostsSidebar({ hosts, folders, openHosts, activeHostId, busy, onCollaps
     const sectionHead = (key: string, label: string, count: number, color?: string) => (
         <div className="rmt-frow">
             <button type="button" className="rmt-fmain" aria-expanded={!collapsed.has(key)} onClick={() => toggle(key)}>
-                <span className="rmt-caret" aria-hidden="true">{collapsed.has(key) ? '▸' : '▾'}</span>
+                <span className="rmt-caret" aria-hidden="true"><Icon size={14} name={collapsed.has(key) ? 'right' : 'down'} /></span>
                 {color ? <span className="rmt-dot" style={{ background: color }} /> : null}
-                <span className="rmt-truncate">{label}</span><b>{count}</b>
+                {key === '__pinned' && <Icon name="pin" size={14} />}<span className="rmt-truncate">{label}</span><b>{count}</b>
             </button>
         </div>
     );
@@ -2662,11 +2876,11 @@ function HostsSidebar({ hosts, folders, openHosts, activeHostId, busy, onCollaps
         <aside className="app-panel rmt-side" aria-label="Hosts explorer">
             <div className="rmt-sbar">
                 <input className="app-input" type="search" placeholder="Search hosts..." aria-label="Search hosts" value={search} onChange={e => setSearch(e.target.value)} />
-                <button type="button" className="rmt-pill" title="Hide sidebar" aria-label="Collapse sidebar" onClick={onCollapse}>«</button>
+                <button type="button" className="rmt-pill" title="Hide sidebar" aria-label="Collapse sidebar" onClick={onCollapse}><Icon name="sidebar" /></button>
             </div>
             <div className="rmt-sbar">
-                <button type="button" className="app-primary-button" onClick={() => onAddHost('')}>+ Host</button>
-                <button type="button" className="app-secondary-button" onClick={() => onAddFolder('')}>+ Folder</button>
+                <button type="button" className="app-primary-button" onClick={() => onAddHost('')}><Icon name="plus" /> Host</button>
+                <button type="button" className="app-secondary-button" onClick={() => onAddFolder('')}><Icon name="newFolder" /> Folder</button>
                 <select className="app-input" aria-label="Environment" value={env} onChange={e => setEnv(e.target.value)} style={{ flex: '0 1 92px' }}>
                     <option value="all">All envs</option>
                     {ENVIRONMENTS.map(x => <option key={x} value={x}>{x[0]!.toUpperCase() + x.slice(1)}</option>)}
@@ -2684,7 +2898,7 @@ function HostsSidebar({ hosts, folders, openHosts, activeHostId, busy, onCollaps
 
                 {pinned.length > 0 ? (
                     <div role="group">
-                        {sectionHead('__pinned', '★ Pinned', pinned.length)}
+                        {sectionHead('__pinned', 'Pinned', pinned.length)}
                         {!collapsed.has('__pinned') ? pinned.map(h => hostRow(h, 1, 'pin:')) : null}
                     </div>
                 ) : null}
@@ -2699,15 +2913,15 @@ function HostsSidebar({ hosts, folders, openHosts, activeHostId, busy, onCollaps
                         <div key={f.id} role="group">
                             <div className="rmt-frow" style={{ paddingLeft: Math.min(f.depth, 4) * 10 }}>
                                 <button type="button" className="rmt-fmain" aria-expanded={!isCollapsed} onClick={() => toggle(f.id)} title={f.name}>
-                                    <span className="rmt-caret" aria-hidden="true">{isCollapsed ? '▸' : '▾'}</span>
+                                    <span className="rmt-caret" aria-hidden="true"><Icon size={14} name={isCollapsed ? 'right' : 'down'} /></span>
                                     <span className="rmt-dot" style={{ background: f.color }} />
                                     <span className="rmt-truncate">{f.name}</span><b>{count}</b>
                                 </button>
                                 <span className="rmt-hact">
                                     <button type="button" className="rmt-icon" aria-label={`Add host to ${f.name}`} title="Add host" onClick={() => onAddHost(f.id)}>＋</button>
                                     <button type="button" className="rmt-icon" aria-label={`Add sub-folder to ${f.name}`} title="Add sub-folder" onClick={() => onAddFolder(f.id)}>⊞</button>
-                                    <button type="button" className="rmt-icon" aria-label={`Edit ${f.name}`} title="Edit folder" onClick={() => onEditFolder(f)}>✎</button>
-                                    <button type="button" className="rmt-icon" aria-label={`Delete ${f.name}`} title="Delete folder" onClick={() => onDeleteFolder(f)}>✕</button>
+                                    <button type="button" className="rmt-icon" aria-label={`Edit ${f.name}`} title="Edit folder" onClick={() => onEditFolder(f)}><Icon name="edit" /></button>
+                                    <button type="button" className="rmt-icon" aria-label={`Delete ${f.name}`} title="Delete folder" onClick={() => onDeleteFolder(f)}><Icon name="close" /></button>
                                 </span>
                             </div>
                             {!isCollapsed ? own.map(h => hostRow(h, f.depth + 1, 'f:')) : null}
@@ -2724,7 +2938,7 @@ function HostsSidebar({ hosts, folders, openHosts, activeHostId, busy, onCollaps
             </div>
 
             <div className="rmt-sfoot">
-                <button type="button" className="app-secondary-button" onClick={onQuick}><span className="rmt-mono" aria-hidden="true">&gt;_</span> Quick Connect</button>
+                <button type="button" className="app-secondary-button" onClick={onQuick}><span className="rmt-mono" aria-hidden="true"><Icon name="bolt" /></span> Quick Connect</button>
                 <button type="button" className="app-secondary-button" disabled={busy === 'x:hosts/export/ssh-config'} onClick={onSshConfig}>SSH Config</button>
                 <button type="button" className="app-secondary-button" aria-expanded={ioOpen} onClick={() => setIoOpen(v => !v)}>Import / Export</button>
                 {ioOpen ? (
@@ -3189,7 +3403,7 @@ function SnippetCard({ snippet, onEdit, onDelete, onCopied }: { snippet: Snippet
                 </div>
             ) : null}
             <div className="rmt-command">
-                <div className="rmt-h rmt-mono">&gt;_ Command preview</div>
+                <div className="rmt-h rmt-mono"><Icon name="terminal" /> Command preview</div>
                 <pre className="rmt-pre rmt-mono" aria-label="Command preview">{preview}</pre>
             </div>
             <div className="rmt-actions">
@@ -3292,7 +3506,7 @@ function RemoteSummaryWidget({ apiBase }: WidgetProps) {
                     <li key={host.id} className="rmt-mini">
                         <StatusDot host={host} />
                         <div style={{ flex: 1, minWidth: 0 }}>
-                            <div title={host.name} style={{ fontWeight: 600, fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{host.pinned ? '★ ' : ''}{host.name}</div>
+                            <div title={host.name} style={{ fontWeight: 600, fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{host.pinned && <Icon name="pin" size={14} />} {host.name}</div>
                             <div className="rmt-muted rmt-mono" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{host.protocol.toUpperCase()} · {statusOf(host).label}</div>
                         </div>
                         <button type="button" className="app-secondary-button" style={{ padding: '3px 8px', fontSize: 12 }} disabled={busy !== null} onClick={() => void probe(host)}>Probe</button>
