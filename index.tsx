@@ -10,8 +10,8 @@
  * Every data call is a same-origin `fetch` against `/api/p/plugin.remote/...`. Credential secrets are WRITE-ONLY here: the
  * UI only ever learns `hasSecret`.
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { CSSProperties, DragEvent, FormEvent, ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
+import type { ClipboardEvent as ReactClipboardEvent, CSSProperties, DragEvent, FormEvent, KeyboardEvent as ReactKeyboardEvent, ReactNode } from 'react';
 
 /* -------------------------------------------------------------------------- */
 /* Shapes + constants                                                         */
@@ -80,6 +80,11 @@ const ERROR_TEXT: Record<string, string> = {
     import_too_large: 'Import file exceeds the 240 KB limit. Split it into smaller files and import them one at a time.',
     rate_limited: 'Too many reachability checks are running. Try again in a moment.',
     unavailable: 'The service is unavailable right now.', unauthenticated: 'Please sign in again.',
+    admin_trust_required: 'An administrator must trust this host’s SSH fingerprint before a vaulted credential can be used.',
+    passphrase_invalid: 'Incorrect private key passphrase. Please try again.',
+    credential_mismatch: 'Stored credential type does not match its secret. Update it in Credentials Vault.',
+    input_backpressure: 'Terminal input is backed up. Slow down and try again.',
+    session_closed: 'The terminal session was closed.',
 };
 const describeError = (error: unknown): string => {
     const code = error instanceof ApiError ? error.code : '';
@@ -330,6 +335,68 @@ const CSS = `
  .rmt-host-actions,.rmt-stats{grid-template-columns:1fr 1fr}
 }
 @media(max-width:520px){.rmt-two{grid-template-columns:minmax(0,1fr)}}
+.rmt-ssh-actions{grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.rmt-ssh-actions>button:first-child{grid-column:1/-1}
+@container remote (max-width:320px){.rmt-ssh-actions{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.rmt-shell-terminal{grid-template-columns:minmax(0,1fr)}
+.rmt-shell-terminal>.rmt-side{display:none}
+.rmt-termbox{--t-bg:#080e19;--t-fg:#e1ebfa;--t-cur:#99f6e4;display:flex;flex-direction:column;gap:10px;height:calc(100dvh - var(--term-top,220px));min-height:320px}
+.rmt-termbox-exp,.rmt-termbox:fullscreen{height:100dvh;padding:10px;background:var(--rmt-surface)}
+.rmt-termbox-exp{position:fixed;inset:0;z-index:100}
+.rmt-sess{display:flex;align-items:center;gap:6px;overflow-x:auto;flex:none;padding:4px;scrollbar-width:thin}
+.rmt-sess>.rmt-pill{flex:none;white-space:nowrap}
+.rmt-stab{display:flex;align-items:center;gap:2px;flex:none;max-width:min(80%,260px);padding:4px 6px 4px 10px;border:1px solid var(--rmt-line);border-radius:9px;color:var(--rmt-muted)}
+.rmt-stab:hover{background:var(--rmt-soft)}
+.rmt-stab[aria-selected=true]{border-color:#3b82f699;background:#3b82f61c;color:var(--rmt-accent);box-shadow:inset 0 -2px #3b82f6}
+.rmt-stab .rmt-icon{flex:none}
+.rmt-stab .rmt-stab-main{display:flex;align-items:center;gap:6px;min-width:0;background:transparent;border:0;color:inherit;font-size:13px;padding:3px 2px;white-space:nowrap}
+.rmt-stab .rmt-stab-main span.rmt-stab-name{overflow:hidden;text-overflow:ellipsis;font-weight:600}
+.rmt-stab .rmt-stab-sub{color:var(--rmt-muted);font-size:11px;overflow:hidden;text-overflow:ellipsis;max-width:90px}
+.rmt-pulse{animation:rmt-pulse 1s ease-in-out infinite}
+@keyframes rmt-pulse{50%{opacity:.35}}
+.rmt-ttool,.rmt-toolgroup{display:flex;flex-wrap:wrap;align-items:center;gap:7px}
+.rmt-ttool{justify-content:space-between;flex:none}
+@media(max-height:520px){.rmt-termbox .rmt-ttool{max-height:30dvh;overflow-y:auto;padding:4px}}
+.rmt-toolgroup:first-child{flex:1 1 310px}
+.rmt-toolgroup:first-child>.rmt-truncate{flex:1 1 120px}
+.rmt-ttool :is(button,select){min-height:33px;font-size:12px;padding:5px 10px;border-radius:8px;width:auto;white-space:nowrap}
+.rmt-ttool select.app-input{width:155px;text-overflow:ellipsis}
+.rmt-term{position:relative;flex:1 0 160px;background:var(--t-bg);border:1px solid #334155;border-radius:11px;overflow:hidden;color-scheme:dark}
+.rmt-term:focus-within{border-color:#60a5fa;box-shadow:0 0 0 3px #3b82f62b}
+.rmt-term-scroll{position:absolute;right:1px;top:10px;bottom:10px;width:14px;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#526682 transparent}
+.rmt-term-scroll:hover{scrollbar-color:#849aba transparent}
+.rmt-term-scr{position:absolute;inset:12px 18px 12px 14px;overflow:hidden;outline:none;cursor:text;color:var(--t-fg);font-family:ui-monospace,SFMono-Regular,"Cascadia Mono",Menlo,Consolas,"Liberation Mono",monospace;font-size:13px;line-height:17px;font-variant-ligatures:none;overflow-wrap:normal;word-break:normal}
+.rmt .rmt-term-scr:focus-visible{outline:none}
+.rmt-term-rows ::selection{background:#315887;color:white}
+.rmt-term-rows{white-space:pre;user-select:text;-webkit-user-select:text}
+.rmt-term-row{height:17px;white-space:pre;overflow:hidden}
+.rmt-term-probe{position:absolute;left:0;top:0;display:block;visibility:hidden;white-space:pre;pointer-events:none}
+.rmt-term-rows .tb{font-weight:700}
+.rmt-term-rows .td{opacity:.6}
+.rmt-term-rows .ti{font-style:italic}
+.rmt-term-rows .tu{text-decoration:underline}
+.rmt-cur{display:inline-block;width:1ch;vertical-align:top;background:var(--t-cur);color:var(--t-bg)}
+.rmt-term-scr:focus .rmt-cur{animation:rmt-blink 1.3s steps(1,end) infinite}
+.rmt-term-scr:not(:focus) .rmt-cur{background:transparent;color:inherit;outline:1px solid var(--t-cur);outline-offset:-1px}
+@keyframes rmt-blink{0%,64%{opacity:1}65%,100%{opacity:.3}}
+@media(prefers-reduced-motion:reduce){.rmt-term-scr:focus .rmt-cur,.rmt-pulse{animation:none}}
+.rmt-term-ovl{overflow:auto;position:absolute;inset:0;z-index:2;display:flex;align-items:center;justify-content:center;padding:16px;background:#0b1120d9;color:#e2e8f0;text-align:center}
+.rmt-term-ovl>div{margin:auto;max-width:440px;display:flex;flex-direction:column;gap:10px;align-items:center}
+.rmt-term-end{position:absolute;left:0;right:0;bottom:0;z-index:2;display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 12px;background:#111a2eee;color:#e2e8f0;border-top:1px solid #334155;font-size:13px}
+.rmt-welcome{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:clamp(24px,6vw,72px) 16px;text-align:center}
+.rmt-welcome p{margin:0;max-width:46ch}
+.rmt-welcome .rmt-pills{justify-content:center;max-width:min(100%,600px)}
+.rmt-launch{padding:7px 12px;border-radius:20px;background:var(--rmt-soft)}
+.rmt-launch:hover{border-color:var(--rmt-accent);color:var(--rmt-accent)}
+.rmt-ssh-form{display:flex;flex-direction:column;gap:14px}
+.rmt-ssh-form .rmt-pills .rmt-pill{flex:1;padding:8px;font-weight:600}
+.rmt-ssh-form .rmt-error{border-left:4px solid #dc2626;background:#ef444418}
+.rmt-ssh-form .rmt-error strong:first-child{display:block;color:var(--rmt-danger);font-size:14px;margin-bottom:4px}
+.rmt-fingerprint{display:grid;gap:6px}
+.rmt-fingerprint code{font-size:13px;user-select:all;line-height:1.65}
+.rmt-fingerprint button{color:var(--rmt-accent);padding:4px 9px}
+.rmt-modal :is(button,input):focus-visible{outline:2px solid var(--rmt-accent);outline-offset:2px}
+.rmt-term-live{position:absolute;right:14px;bottom:12px;z-index:3;font-size:12px;padding:3px 10px}
 `;
 
 const panelPad: CSSProperties = { padding: 14 };
@@ -343,7 +410,7 @@ function Modal({ title, onClose, children, width }: { title: string; onClose: ()
     useEffect(() => {
         const dialog = ref.current!;
         dialog.showModal();
-        dialog.querySelector<HTMLElement>('input:not([type=hidden]), textarea, [data-cancel]')?.focus();
+        (dialog.querySelector<HTMLElement>('[data-initial-focus]') ?? dialog.querySelector<HTMLElement>('input:not([type=hidden]), textarea, [data-cancel]'))?.focus();
         return () => dialog.close();
     }, []);
     return (
@@ -763,9 +830,9 @@ function SnippetModal({ snippet, onClose, onSave }: {
 /* Host card                                                                  */
 /* -------------------------------------------------------------------------- */
 
-function HostCard({ host, folder, contactName, ticketLabel, busy, onConnect, onCopy, onProbe, onPin, onEdit, onDelete, onDownloadVnc }: {
+function HostCard({ host, folder, contactName, ticketLabel, busy, onConnect, onOsLaunch, onCopy, onProbe, onPin, onEdit, onDelete, onDownloadVnc }: {
     host: Host; folder: Folder | null; contactName: string | null; ticketLabel: string | null; busy: boolean;
-    onConnect: () => void; onCopy: () => void; onProbe: () => void; onPin: () => void; onEdit: () => void; onDelete: () => void; onDownloadVnc: () => void;
+    onConnect: () => void; onOsLaunch: () => void; onCopy: () => void; onProbe: () => void; onPin: () => void; onEdit: () => void; onDelete: () => void; onDownloadVnc: () => void;
 }) {
     const status = statusOf(host);
     const tip = `${status.label}${host.lastBanner ? `\nBanner: ${host.lastBanner}` : ''}\nChecked: ${ago(host.lastCheckedAt)}`;
@@ -791,8 +858,9 @@ function HostCard({ host, folder, contactName, ticketLabel, busy, onConnect, onC
             </div>
             {host.notes ? <div className="rmt-muted" style={{ fontSize: 12, overflowWrap: 'anywhere' }}>{host.notes.length > 140 ? `${host.notes.slice(0, 140)}…` : host.notes}</div> : null}
             <div className="rmt-muted" style={{ fontSize: 11, marginTop: 'auto' }}>{host.connectCount} connects · last {ago(host.lastConnectedAt)}</div>
-            <div className="rmt-actions rmt-host-actions" style={{ marginTop: 0 }}>
-                <button type="button" className="app-primary-button" disabled={busy} onClick={onConnect}>{host.protocol === 'rdp' ? 'Connect (.rdp)' : 'Connect'}</button>
+            <div className={`rmt-actions rmt-host-actions${host.protocol === 'ssh' ? ' rmt-ssh-actions' : ''}`} style={{ marginTop: 0 }}>
+                <button type="button" className="app-primary-button" disabled={busy} title={host.protocol === 'ssh' ? 'Open an in-browser terminal' : undefined} onClick={onConnect}>{host.protocol === 'rdp' ? 'Connect (.rdp)' : host.protocol === 'ssh' ? 'Connect in terminal' : 'Connect'}</button>
+                {host.protocol === 'ssh' ? <button type="button" className="app-secondary-button" disabled={busy} title="Launch your OS SSH client (ssh://)" onClick={onOsLaunch}>OS / CLI</button> : null}
                 <button type="button" className="app-secondary-button" onClick={onCopy}>Copy CLI</button>
                 <button type="button" className="app-secondary-button" disabled={busy} onClick={onProbe}>Probe</button>
                 <button type="button" className="app-secondary-button" aria-pressed={host.pinned} onClick={onPin}>{host.pinned ? 'Unpin ★' : 'Pin ★'}</button>
@@ -809,7 +877,1093 @@ function HostCard({ host, folder, contactName, ticketLabel, busy, onConnect, onC
 /* Page                                                                       */
 /* -------------------------------------------------------------------------- */
 
-type TabId = 'hosts' | 'snippets' | 'credentials' | 'audit';
+/* -------------------------------------------------------------------------- */
+/* In-browser SSH terminal: VT100/ANSI emulator                               */
+/* -------------------------------------------------------------------------- */
+
+type Cell = { c: string; fg: number; bg: number; a: number };
+type Saved = { cx: number; cy: number; fg: number; bg: number; a: number; wrap: boolean; autoWrap: boolean };
+const A_BOLD = 1, A_DIM = 2, A_ITAL = 4, A_UL = 8, A_INV = 16, A_HID = 32;
+const BLANK: Cell = { c: ' ', fg: -1, bg: -1, a: 0 };
+const SCROLLBACK_MAX = 1500;
+const TRUE_COLOR = 0x1000000;
+const TERM_FG = '#d5deee';
+const TERM_BG = '#0b1120';
+const ANSI16 = [
+    '#3b4252', '#e06c75', '#98c379', '#e5c07b', '#61afef', '#c678dd', '#56b6c2', '#abb2bf',
+    '#5c6370', '#ff7b86', '#b5e890', '#f2d58b', '#7cc2ff', '#dd8cf0', '#6fd3df', '#e6edf3',
+];
+const hex2 = (n: number) => n.toString(16).padStart(2, '0');
+const colorOf = (n: number): string => {
+    if (n >= TRUE_COLOR) return `#${(n - TRUE_COLOR).toString(16).padStart(6, '0')}`;
+    if (n < 16) return ANSI16[n] ?? TERM_FG;
+    if (n < 232) {
+        const i = n - 16;
+        const lv = (v: number) => (v === 0 ? 0 : 55 + 40 * v);
+        return `#${hex2(lv(Math.floor(i / 36)))}${hex2(lv(Math.floor(i / 6) % 6))}${hex2(lv(i % 6))}`;
+    }
+    const g = 8 + 10 * (n - 232);
+    return `#${hex2(g)}${hex2(g)}${hex2(g)}`;
+};
+const clampInt = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+
+class Term {
+    cols: number; rows: number;
+    grid: Cell[][]; sb: Cell[][] = [];
+    cx = 0; cy = 0; wrap = false;
+    fg = -1; bg = -1; a = 0;
+    top = 0; bot: number;
+    alt = false; appCursor = false; showCursor = true; autoWrap = true; bracketed = false;
+    title = '';
+    onReply: (data: string) => void = () => undefined;
+    onTitle: (title: string) => void = () => undefined;
+    private mainGrid: Cell[][] | null = null;
+    private saved: Saved = { cx: 0, cy: 0, fg: -1, bg: -1, a: 0, wrap: false, autoWrap: true };
+    private altSaved: Saved = { cx: 0, cy: 0, fg: -1, bg: -1, a: 0, wrap: false, autoWrap: true };
+    private st: 'g' | 'esc' | 'inter' | 'csi' | 'osc' | 'str' = 'g';
+    private buf = '';
+    private lastCh = ' ';
+
+    constructor(cols: number, rows: number) {
+        this.cols = cols; this.rows = rows; this.bot = rows - 1;
+        this.grid = this.blankGrid();
+    }
+
+    /* ----- helpers ----- */
+    private erased(): Cell { return this.bg < 0 ? BLANK : { c: ' ', fg: -1, bg: this.bg, a: 0 }; }
+    private newRow(bg = this.bg): Cell[] { return new Array<Cell>(this.cols).fill(bg < 0 ? BLANK : { c: ' ', fg: -1, bg, a: 0 }); }
+    private blankGrid(): Cell[][] { return Array.from({ length: this.rows }, () => this.newRow(-1)); }
+    private row(): Cell[] { return this.grid[this.cy]!; }
+    private wipe(row: Cell[], from: number, to: number) {
+        const e = this.erased();
+        for (let i = Math.max(0, from); i < Math.min(to, this.cols); i++) row[i] = e;
+    }
+    private snap(): Saved { return { cx: this.cx, cy: this.cy, fg: this.fg, bg: this.bg, a: this.a, wrap: this.wrap, autoWrap: this.autoWrap }; }
+    private restore(s: Saved) {
+        this.cx = clampInt(s.cx, 0, this.cols - 1); this.cy = clampInt(s.cy, 0, this.rows - 1);
+        this.fg = s.fg; this.bg = s.bg; this.a = s.a; this.wrap = s.wrap; this.autoWrap = s.autoWrap;
+    }
+
+    reset() {
+        this.fg = -1; this.bg = -1; this.a = 0; this.alt = false; this.mainGrid = null;
+        this.appCursor = false; this.showCursor = true; this.autoWrap = true; this.bracketed = false;
+        this.top = 0; this.bot = this.rows - 1; this.cx = 0; this.cy = 0; this.wrap = false;
+        this.grid = this.blankGrid(); this.sb = []; this.st = 'g'; this.buf = ''; this.title = '';
+    }
+    /** Local "Clear": wipes screen + scrollback, keeps modes. */
+    clearAll() {
+        this.sb = []; this.grid = this.blankGrid(); this.cx = 0; this.cy = 0; this.wrap = false;
+        this.top = 0; this.bot = this.rows - 1;
+    }
+    dump(): string {
+        const lines = [...this.sb, ...this.grid].map(r => r.map(c => c.c).join('').replace(/\s+$/, ''));
+        return lines.join('\n').replace(/\s+$/, '');
+    }
+
+    resize(cols: number, rows: number) {
+        cols = Math.max(2, cols); rows = Math.max(2, rows);
+        if (cols === this.cols && rows === this.rows) return;
+        const fixWidth = (g: Cell[][]) => { for (const r of g) { if (r.length > cols) r.length = cols; else while (r.length < cols) r.push(BLANK); } };
+        const fixRows = (g: Cell[][], active: boolean, usesSb: boolean) => {
+            while (g.length > rows) {
+                if (active && this.cy >= rows) {
+                    const r = g.shift()!;
+                    if (usesSb) { this.sb.push(r); if (this.sb.length > SCROLLBACK_MAX) this.sb.shift(); }
+                    this.cy--;
+                } else g.pop();
+            }
+            while (g.length < rows) {
+                if (active && usesSb && this.sb.length > 0) { g.unshift(this.sb.pop()!); this.cy++; } else g.push(new Array<Cell>(cols).fill(BLANK));
+            }
+        };
+        fixWidth(this.grid); if (this.mainGrid) fixWidth(this.mainGrid);
+        this.cols = cols;
+        fixRows(this.grid, true, !this.alt);
+        if (this.mainGrid) fixRows(this.mainGrid, false, false);
+        fixWidth(this.grid);
+        this.rows = rows; this.top = 0; this.bot = rows - 1; this.wrap = false;
+        this.cx = clampInt(this.cx, 0, cols - 1); this.cy = clampInt(this.cy, 0, rows - 1);
+    }
+
+    /* ----- scrolling ----- */
+    private scrollUp(n: number) {
+        n = Math.min(n, this.bot - this.top + 1);
+        for (let i = 0; i < n; i++) {
+            const [r] = this.grid.splice(this.top, 1);
+            if (!this.alt && this.top === 0 && r) { this.sb.push(r); if (this.sb.length > SCROLLBACK_MAX) this.sb.shift(); }
+            this.grid.splice(this.bot, 0, this.newRow());
+        }
+    }
+    private scrollDown(n: number) {
+        n = Math.min(n, this.bot - this.top + 1);
+        for (let i = 0; i < n; i++) { this.grid.splice(this.bot, 1); this.grid.splice(this.top, 0, this.newRow()); }
+    }
+    private lf() { if (this.cy === this.bot) this.scrollUp(1); else if (this.cy < this.rows - 1) this.cy++; }
+    private ri() { if (this.cy === this.top) this.scrollDown(1); else if (this.cy > 0) this.cy--; }
+
+    /* ----- output ----- */
+    private put(ch: string) {
+        this.lastCh = ch;
+        const code = ch.codePointAt(0) ?? 0;
+        if ((code >= 0x300 && code <= 0x36f) || code === 0x200d || (code >= 0xfe00 && code <= 0xfe0f)) {
+            const px = this.wrap ? this.cx : this.cx - 1;
+            if (px >= 0) { const r = this.row(); const prev = r[px]; if (prev) r[px] = { ...prev, c: prev.c + ch }; }
+            return;
+        }
+        if (this.wrap) { if (this.autoWrap) { this.cx = 0; this.lf(); } this.wrap = false; }
+        this.row()[this.cx] = { c: ch, fg: this.fg, bg: this.bg, a: this.a };
+        if (this.cx >= this.cols - 1) { if (this.autoWrap) this.wrap = true; } else this.cx++;
+    }
+    private ctl(code: number) {
+        switch (code) {
+            case 0x1b: this.st = 'esc'; break;
+            case 0x08: this.wrap = false; if (this.cx > 0) this.cx--; break;
+            case 0x09: this.wrap = false; this.cx = Math.min(this.cols - 1, (Math.floor(this.cx / 8) + 1) * 8); break;
+            case 0x0a: case 0x0b: case 0x0c: this.wrap = false; this.lf(); break;
+            case 0x0d: this.wrap = false; this.cx = 0; break;
+            default: break; /* BEL and the rest are ignored */
+        }
+    }
+
+    /** Stateful: an escape sequence may be split across any two calls. */
+    feed(s: string) {
+        for (const ch of s) {
+            const code = ch.codePointAt(0) ?? 0;
+            if (this.st !== 'g' && (code === 0x18 || code === 0x1a)) { this.st = 'g'; continue; }
+            switch (this.st) {
+                case 'g':
+                    if (code < 0x20) this.ctl(code);
+                    else if (code === 0x7f || (code >= 0x80 && code < 0xa0)) { /* ignored */ }
+                    else this.put(ch);
+                    break;
+                case 'esc': this.st = 'g'; this.esc(ch); break;
+                case 'inter': this.st = 'g'; break;
+                case 'csi':
+                    if (code === 0x1b) this.st = 'esc';
+                    else if (code < 0x20) this.ctl(code);
+                    else if (code >= 0x40 && code <= 0x7e) { this.st = 'g'; this.csi(ch, this.buf); }
+                    else if (this.buf.length < 96) this.buf += ch;
+                    break;
+                case 'osc':
+                    if (code === 0x07 || code === 0x9c) { this.st = 'g'; this.osc(this.buf); }
+                    else if (code === 0x1b) { this.osc(this.buf); this.st = 'esc'; }
+                    else if (this.buf.length < 2048) this.buf += ch;
+                    break;
+                case 'str':
+                    if (code === 0x07 || code === 0x9c) this.st = 'g';
+                    else if (code === 0x1b) this.st = 'esc';
+                    break;
+            }
+        }
+    }
+
+    private esc(ch: string) {
+        switch (ch) {
+            case '[': this.st = 'csi'; this.buf = ''; break;
+            case ']': this.st = 'osc'; this.buf = ''; break;
+            case 'P': case '_': case '^': case 'X': this.st = 'str'; break;
+            case '(': case ')': case '*': case '+': case '-': case '.': case '/': case '#': case '%': case ' ': this.st = 'inter'; break;
+            case '7': this.saved = this.snap(); break;
+            case '8': this.restore(this.saved); break;
+            case 'M': this.wrap = false; this.ri(); break;
+            case 'D': this.wrap = false; this.lf(); break;
+            case 'E': this.wrap = false; this.cx = 0; this.lf(); break;
+            case 'c': this.reset(); break;
+            case '\x1b': this.st = 'esc'; break;
+            default: break;
+        }
+    }
+
+    private osc(buf: string) {
+        const m = /^([012]);([\s\S]*)$/.exec(buf);
+        if (m && m[1] !== '1') {
+            this.title = (m[2] ?? '').replace(/[\x00-\x1f\x7f]/g, '').slice(0, 120);
+            this.onTitle(this.title);
+        }
+    }
+
+    private setModes(ps: number[], on: boolean) {
+        for (const p of ps) {
+            switch (p) {
+                case 1: this.appCursor = on; break;
+                case 7: this.autoWrap = on; if (!on) this.wrap = false; break;
+                case 25: this.showCursor = on; break;
+                case 2004: this.bracketed = on; break;
+                case 47: case 1047: if (on) this.enterAlt(false); else this.exitAlt(false); break;
+                case 1049: if (on) this.enterAlt(true); else this.exitAlt(true); break;
+                default: break;
+            }
+        }
+    }
+    private enterAlt(save: boolean) {
+        if (this.alt) return;
+        this.alt = true;
+        if (save) this.altSaved = this.snap();
+        this.mainGrid = this.grid; this.grid = this.blankGrid();
+        this.top = 0; this.bot = this.rows - 1; this.wrap = false;
+    }
+    private exitAlt(restore: boolean) {
+        if (!this.alt) return;
+        this.alt = false;
+        this.grid = this.mainGrid ?? this.blankGrid(); this.mainGrid = null;
+        this.top = 0; this.bot = this.rows - 1; this.wrap = false;
+        if (restore) this.restore(this.altSaved);
+    }
+
+    private eraseDisplay(mode: number) {
+        const { cols } = this;
+        if (mode === 0) { this.wipe(this.row(), this.cx, cols); for (let r = this.cy + 1; r < this.rows; r++) this.wipe(this.grid[r]!, 0, cols); }
+        else if (mode === 1) { for (let r = 0; r < this.cy; r++) this.wipe(this.grid[r]!, 0, cols); this.wipe(this.row(), 0, this.cx + 1); }
+        else if (mode === 2) { for (let r = 0; r < this.rows; r++) this.wipe(this.grid[r]!, 0, cols); }
+        else if (mode === 3) this.sb = [];
+    }
+
+    private sgr(ps: number[]) {
+        for (let i = 0; i < ps.length; i++) {
+            const p = ps[i] ?? 0;
+            if (p === 0) { this.fg = -1; this.bg = -1; this.a = 0; }
+            else if (p === 1) this.a |= A_BOLD;
+            else if (p === 2) this.a |= A_DIM;
+            else if (p === 3) this.a |= A_ITAL;
+            else if (p === 4 || p === 21) this.a |= A_UL;
+            else if (p === 7) this.a |= A_INV;
+            else if (p === 8) this.a |= A_HID;
+            else if (p === 22) this.a &= ~(A_BOLD | A_DIM);
+            else if (p === 23) this.a &= ~A_ITAL;
+            else if (p === 24) this.a &= ~A_UL;
+            else if (p === 27) this.a &= ~A_INV;
+            else if (p === 28) this.a &= ~A_HID;
+            else if (p >= 30 && p <= 37) this.fg = p - 30;
+            else if (p >= 40 && p <= 47) this.bg = p - 40;
+            else if (p >= 90 && p <= 97) this.fg = p - 90 + 8;
+            else if (p >= 100 && p <= 107) this.bg = p - 100 + 8;
+            else if (p === 39) this.fg = -1;
+            else if (p === 49) this.bg = -1;
+            else if (p === 38 || p === 48) {
+                let color = -1;
+                if (ps[i + 1] === 5) { color = clampInt(ps[i + 2] ?? 0, 0, 255); i += 2; }
+                else if (ps[i + 1] === 2) {
+                    color = TRUE_COLOR + (clampInt(ps[i + 2] ?? 0, 0, 255) << 16) + (clampInt(ps[i + 3] ?? 0, 0, 255) << 8) + clampInt(ps[i + 4] ?? 0, 0, 255);
+                    i += 4;
+                } else break;
+                if (p === 38) this.fg = color; else this.bg = color;
+            }
+        }
+    }
+
+    private csi(final: string, raw: string) {
+        if (/[ -\/]$/.test(raw)) return; /* intermediates (DECSCUSR, DECSTR …) are ignored */
+        let priv = ''; let body = raw;
+        if (body !== '' && '?<>='.includes(body.charAt(0))) { priv = body.charAt(0); body = body.slice(1); }
+        const ps = body.split(/[;:]/).map(x => Number.parseInt(x, 10) || 0);
+        const n = (i: number, d = 1) => { const v = ps[i]; return v !== undefined && v > 0 ? v : d; };
+        if (priv === '?') { if (final === 'h' || final === 'l') this.setModes(ps, final === 'h'); return; }
+        if (priv === '>') { if (final === 'c') this.onReply('\x1b[>0;0;0c'); return; }
+        if (priv !== '') return;
+        const { rows, cols } = this;
+        switch (final) {
+            case 'A': case 'F': { this.cy = Math.max(this.cy >= this.top ? this.top : 0, this.cy - n(0)); this.wrap = false; if (final === 'F') this.cx = 0; break; }
+            case 'B': case 'e': case 'E': { this.cy = Math.min(this.cy <= this.bot ? this.bot : rows - 1, this.cy + n(0)); this.wrap = false; if (final === 'E') this.cx = 0; break; }
+            case 'C': case 'a': this.cx = Math.min(cols - 1, this.cx + n(0)); this.wrap = false; break;
+            case 'D': this.cx = Math.max(0, this.cx - n(0)); this.wrap = false; break;
+            case 'G': case '`': this.cx = clampInt(n(0) - 1, 0, cols - 1); this.wrap = false; break;
+            case 'H': case 'f': this.cy = clampInt(n(0) - 1, 0, rows - 1); this.cx = clampInt(n(1) - 1, 0, cols - 1); this.wrap = false; break;
+            case 'd': this.cy = clampInt(n(0) - 1, 0, rows - 1); this.wrap = false; break;
+            case 'J': this.eraseDisplay(ps[0] ?? 0); break;
+            case 'K': {
+                const mode = ps[0] ?? 0;
+                if (mode === 0) this.wipe(this.row(), this.cx, cols); else if (mode === 1) this.wipe(this.row(), 0, this.cx + 1); else if (mode === 2) this.wipe(this.row(), 0, cols);
+                break;
+            }
+            case 'X': this.wipe(this.row(), this.cx, this.cx + n(0)); break;
+            case 'L': if (this.cy >= this.top && this.cy <= this.bot) { for (let i = 0; i < Math.min(n(0), this.bot - this.cy + 1); i++) { this.grid.splice(this.bot, 1); this.grid.splice(this.cy, 0, this.newRow()); } this.cx = 0; this.wrap = false; } break;
+            case 'M': if (this.cy >= this.top && this.cy <= this.bot) { for (let i = 0; i < Math.min(n(0), this.bot - this.cy + 1); i++) { this.grid.splice(this.cy, 1); this.grid.splice(this.bot, 0, this.newRow()); } this.cx = 0; this.wrap = false; } break;
+            case '@': { const r = this.row(); const k = Math.min(n(0), cols - this.cx); r.splice(this.cx, 0, ...new Array<Cell>(k).fill(this.erased())); r.length = cols; this.wrap = false; break; }
+            case 'P': { const r = this.row(); const k = Math.min(n(0), cols - this.cx); r.splice(this.cx, k); while (r.length < cols) r.push(this.erased()); this.wrap = false; break; }
+            case 'S': this.scrollUp(n(0)); break;
+            case 'T': this.scrollDown(n(0)); break;
+            case 'r': {
+                const t = n(0) - 1; const b = (ps[1] ?? 0) > 0 ? (ps[1] as number) - 1 : rows - 1;
+                if (t < b && b < rows) { this.top = t; this.bot = b; this.cx = 0; this.cy = 0; this.wrap = false; }
+                break;
+            }
+            case 's': this.saved = this.snap(); break;
+            case 'u': this.restore(this.saved); break;
+            case 'm': this.sgr(ps); break;
+            case 'n': if (ps[0] === 6) this.onReply(`\x1b[${this.cy + 1};${this.cx + 1}R`); else if (ps[0] === 5) this.onReply('\x1b[0n'); break;
+            case 'c': if ((ps[0] ?? 0) === 0) this.onReply('\x1b[?1;2c'); break;
+            case 'b': for (let i = 0, k = Math.min(n(0), 500); i < k; i++) this.put(this.lastCh); break;
+            default: break;
+        }
+    }
+}
+
+/* -------------------------------------------------------------------------- */
+/* Terminal rendering helpers                                                 */
+/* -------------------------------------------------------------------------- */
+
+const esc = (t: string) => t.replace(/[&<>]/g, ch => (ch === '&' ? '&amp;' : ch === '<' ? '&lt;' : '&gt;'));
+const isBlankCell = (c: Cell) => c.c === ' ' && c.bg < 0 && (c.a & (A_INV | A_UL)) === 0;
+const attrCache = new Map<string, string>();
+const cellAttrs = (fg: number, bg: number, a: number): string => {
+    if (fg < 0 && bg < 0 && a === 0) return '';
+    const key = `${fg}|${bg}|${a}`;
+    const hit = attrCache.get(key);
+    if (hit !== undefined) return hit;
+    let f = fg < 0 ? null : colorOf(fg); let b = bg < 0 ? null : colorOf(bg);
+    if (a & A_INV) { const nf = b ?? TERM_BG; b = f ?? TERM_FG; f = nf; }
+    if (a & A_HID) f = b ?? TERM_BG;
+    const cls = `${a & A_BOLD ? 'tb ' : ''}${a & A_DIM ? 'td ' : ''}${a & A_ITAL ? 'ti ' : ''}${a & A_UL ? 'tu' : ''}`.trim();
+    const style = `${f ? `color:${f};` : ''}${b ? `background:${b};` : ''}`;
+    const out = `${cls ? `class="${cls}"` : ''}${cls && style ? ' ' : ''}${style ? `style="${style}"` : ''}`;
+    if (attrCache.size > 2000) attrCache.clear();
+    attrCache.set(key, out);
+    return out;
+};
+const rowHtml = (line: Cell[] | undefined, cols: number, cur: number): string => {
+    const cells = line ?? [];
+    let last = Math.min(cols, Math.max(cells.length, cur + 1)) - 1;
+    while (last >= 0 && last !== cur && isBlankCell(cells[last] ?? BLANK)) last--;
+    let out = ''; let text = ''; let pf = -1; let pb = -1; let pa = 0;
+    const flush = () => {
+        if (!text) return;
+        const attrs = cellAttrs(pf, pb, pa);
+        out += attrs ? `<span ${attrs}>${esc(text)}</span>` : esc(text);
+        text = '';
+    };
+    for (let x = 0; x <= last; x++) {
+        const cell = cells[x] ?? BLANK;
+        if (x === cur) { flush(); out += `<span class="rmt-cur">${esc(cell.c)}</span>`; continue; }
+        if (cell.fg !== pf || cell.bg !== pb || cell.a !== pa) { flush(); pf = cell.fg; pb = cell.bg; pa = cell.a; }
+        text += cell.c;
+    }
+    flush();
+    return out;
+};
+
+/** xterm-compatible key encoding. Returns null for keys that must keep their browser behaviour. */
+const keySeq = (e: { key: string; ctrlKey: boolean; altKey: boolean; shiftKey: boolean }, altGr: boolean, appCursor: boolean): string | null => {
+    const { key, altKey: alt, shiftKey: shift } = e;
+    const ctrl = e.ctrlKey && !altGr;
+    const mod = 1 + (shift ? 1 : 0) + (alt && !altGr ? 2 : 0) + (ctrl ? 4 : 0);
+    const cursorKey = (f: string) => (mod > 1 ? `\x1b[1;${mod}${f}` : appCursor ? `\x1bO${f}` : `\x1b[${f}`);
+    const tilde = (n: number) => (mod > 1 ? `\x1b[${n};${mod}~` : `\x1b[${n}~`);
+    const fLow = (f: string) => (mod > 1 ? `\x1b[1;${mod}${f}` : `\x1bO${f}`);
+    switch (key) {
+        case 'Enter': return alt ? '\x1b\r' : '\r';
+        case 'Backspace': return ctrl ? '\x08' : alt ? '\x1b\x7f' : '\x7f';
+        case 'Tab': return shift ? '\x1b[Z' : '\t';
+        case 'Escape': return '\x1b';
+        case 'ArrowUp': return cursorKey('A');
+        case 'ArrowDown': return cursorKey('B');
+        case 'ArrowRight': return cursorKey('C');
+        case 'ArrowLeft': return cursorKey('D');
+        case 'Home': return cursorKey('H');
+        case 'End': return cursorKey('F');
+        case 'Insert': return tilde(2);
+        case 'Delete': return tilde(3);
+        case 'PageUp': return tilde(5);
+        case 'PageDown': return tilde(6);
+        case 'F1': return fLow('P');
+        case 'F2': return fLow('Q');
+        case 'F3': return fLow('R');
+        case 'F4': return fLow('S');
+        case 'F5': return tilde(15);
+        case 'F6': return tilde(17);
+        case 'F7': return tilde(18);
+        case 'F8': return tilde(19);
+        case 'F9': return tilde(20);
+        case 'F10': return tilde(21);
+        case 'F11': return tilde(23);
+        case 'F12': return tilde(24);
+        default: break;
+    }
+    if ([...key].length !== 1) return null;
+    if (altGr) return key;
+    if (ctrl) {
+        const lower = key.toLowerCase();
+        if (lower >= 'a' && lower <= 'z') { const code = String.fromCharCode(lower.charCodeAt(0) - 96); return alt ? `\x1b${code}` : code; }
+        switch (key) {
+            case '[': return '\x1b';
+            case '\\': return '\x1c';
+            case ']': return '\x1d';
+            case '^': case '6': return '\x1e';
+            case '_': case '-': case '/': return '\x1f';
+            case '@': case ' ': case '2': return '\x00';
+            default: return null;
+        }
+    }
+    return alt ? `\x1b${key}` : key;
+};
+
+/* -------------------------------------------------------------------------- */
+/* In-browser SSH terminal: session transport (host SSH bridge)               */
+/* -------------------------------------------------------------------------- */
+
+type TermStatus = 'connecting' | 'auth' | 'connected' | 'exited' | 'error';
+type SshCreds = { username?: string; password?: string; passphrase?: string };
+type SshAuthHint = { kind: 'auth_required' | 'passphrase_required' | 'passphrase_invalid' | 'auth_failed'; authType: 'password' | 'key' | null; hasStoredKey: boolean };
+/** Host-key prompt: first sight of a host (TOFU) or a pinned fingerprint that no longer matches. */
+type HostKeyPrompt = { kind: 'untrusted' | 'mismatch'; fingerprint: string; expected: string; hostname: string; port: number };
+type TrustOptions = { trustFingerprint: string; replaceHostKey?: boolean };
+type TermHandle = { paint: () => void; fit: () => void; focus: () => void; selection: () => string };
+
+const SSH_API = '/api/remote/ssh/sessions';
+let sessionSeq = 0;
+let lastCols = 100;
+let lastRows = 30;
+
+const b64Bytes = (b64: string): Uint8Array => {
+    const bin = atob(b64);
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+};
+/** <= 12 KiB per request even for 3-byte characters; never splits a surrogate pair. */
+const splitInput = (data: string, max = 4000): string[] => {
+    const parts: string[] = [];
+    for (let i = 0; i < data.length;) {
+        let end = Math.min(data.length, i + max);
+        const code = data.charCodeAt(end - 1);
+        if (end < data.length && code >= 0xd800 && code <= 0xdbff) end--;
+        parts.push(data.slice(i, end)); i = end;
+    }
+    return parts;
+};
+const deleteRemote = (sid: string) => {
+    try { void fetch(`${SSH_API}/${encodeURIComponent(sid)}`, { method: 'DELETE', credentials: 'same-origin', keepalive: true }).catch(() => undefined); } catch { /* best effort */ }
+};
+const cleanLine = (t: string) => t.replace(/[\x00-\x1f\x7f]/g, ' ').slice(0, 200);
+
+class TermSession {
+    readonly key: string;
+    readonly term: Term;
+    status: TermStatus = 'connecting';
+    message = ''; fallback = false; auth: SshAuthHint | null = null;
+    hostKey: HostKeyPrompt | null = null; notice = '';
+    private pending: SshCreds | null = null; private noticeTimer = 0;
+    title = ''; target: string; typedUser = '';
+    sessionId: string | null = null;
+    scrollOff = 0;
+    sentCols = 0; sentRows = 0;
+    handle: TermHandle | null = null;
+    private es: EventSource | null = null;
+    private decoder = new TextDecoder('utf-8', { fatal: false });
+    private queue = ''; private flushTimer = 0; private resizeTimer = 0; private raf = 0;
+    private chain: Promise<void> = Promise.resolve();
+    private gen = 0;
+
+    constructor(readonly host: Host, readonly notify: () => void) {
+        this.key = `ssh-${++sessionSeq}`;
+        this.term = new Term(lastCols, lastRows);
+        const user = effectiveUser(host);
+        this.target = `${user ? `${user}@` : ''}${bare(host.hostname)}:${host.port}`;
+        this.term.onReply = d => this.send(d);
+        this.term.onTitle = t => { this.title = t; this.notify(); };
+    }
+
+    get live() { return this.sessionId !== null && (this.status === 'connected' || this.status === 'connecting'); }
+
+    schedulePaint() {
+        if (this.raf || !this.handle) return;
+        this.raf = requestAnimationFrame(() => { this.raf = 0; this.handle?.paint(); });
+    }
+    private stopStream() { if (this.es) { this.es.close(); this.es = null; } }
+    private clearTimers() {
+        window.clearTimeout(this.flushTimer); window.clearTimeout(this.resizeTimer); this.flushTimer = 0; this.resizeTimer = 0; this.queue = '';
+    }
+    private release() {
+        this.stopStream(); this.clearTimers();
+        const sid = this.sessionId; this.sessionId = null;
+        if (sid) deleteRemote(sid);
+    }
+    private fail(message: string, fallback = false) {
+        this.status = 'error'; this.message = message; this.fallback = fallback; this.auth = null; this.hostKey = null; this.pending = null;
+        this.notify(); this.schedulePaint();
+    }
+    /** Non-fatal inline status (e.g. input back-pressure); never closes the terminal. */
+    private flash(text: string) {
+        this.notice = text;
+        window.clearTimeout(this.noticeTimer);
+        this.noticeTimer = window.setTimeout(() => { this.notice = ''; this.noticeTimer = 0; this.notify(); }, 3500);
+        this.notify();
+    }
+    private note(text: string) { this.term.feed(`\r\n\x1b[90m[${cleanLine(text)}]\x1b[0m\r\n`); this.schedulePaint(); }
+
+    async connect(creds: SshCreds = {}, trust?: TrustOptions): Promise<void> {
+        this.release();
+        const gen = ++this.gen;
+        if (creds.username) this.typedUser = creds.username;
+        this.status = 'connecting'; this.message = ''; this.auth = null; this.fallback = false; this.hostKey = null; this.pending = null;
+        this.term.reset(); this.title = ''; this.scrollOff = 0;
+        this.decoder = new TextDecoder('utf-8', { fatal: false });
+        this.notify(); this.schedulePaint();
+        const payload: Record<string, unknown> = { hostId: this.host.id, cols: this.term.cols, rows: this.term.rows };
+        const username = creds.username || this.typedUser;
+        if (username) payload.username = username;
+        if (creds.password) payload.password = creds.password;
+        if (creds.passphrase) payload.passphrase = creds.passphrase;
+        if (trust) { payload.trustFingerprint = trust.trustFingerprint; if (trust.replaceHostKey) payload.replaceHostKey = true; }
+        let res: Response;
+        try {
+            res = await fetch(SSH_API, {
+                method: 'POST', credentials: 'same-origin', cache: 'no-store',
+                headers: { accept: 'application/json', 'content-type': 'application/json' }, body: JSON.stringify(payload),
+            });
+        } catch {
+            if (gen === this.gen) this.fail('Could not reach the server. Check your connection and try again.');
+            return;
+        }
+        const data = ((await res.json().catch(() => null)) ?? {}) as Record<string, unknown>;
+        if (gen !== this.gen) { if (res.ok && typeof data.sessionId === 'string') deleteRemote(data.sessionId); return; }
+        const code = typeof data.error === 'string' ? data.error : '';
+        const authType = data.authType === 'key' ? 'key' : data.authType === 'password' ? 'password' : null;
+        if (res.ok) {
+            if (typeof data.sessionId !== 'string') { this.fail('The server returned an invalid terminal session.'); return; }
+            this.sessionId = data.sessionId;
+            if (typeof data.username === 'string' && typeof data.hostname === 'string') this.target = `${data.username}@${bare(data.hostname)}:${typeof data.port === 'number' ? data.port : this.host.port}`;
+            this.sentCols = typeof data.cols === 'number' ? data.cols : this.term.cols;
+            this.sentRows = typeof data.rows === 'number' ? data.rows : this.term.rows;
+            this.open(data.sessionId, gen);
+            this.notify();
+        } else if (res.status === 422 && (code === 'auth_required' || code === 'passphrase_required')) {
+            this.auth = { kind: code, authType, hasStoredKey: data.hasStoredKey === true }; this.status = 'auth'; this.notify();
+        } else if (res.status === 422 && code === 'host_key_untrusted' && typeof data.fingerprint === 'string' && data.fingerprint) {
+            this.pending = creds;
+            this.hostKey = { kind: 'untrusted', fingerprint: data.fingerprint, expected: '', hostname: typeof data.hostname === 'string' ? data.hostname : this.host.hostname, port: typeof data.port === 'number' ? data.port : this.host.port };
+            this.status = 'auth'; this.notify();
+        } else if (res.status === 409 && code === 'host_key_mismatch' && typeof data.actual === 'string' && data.actual) {
+            this.pending = creds;
+            this.hostKey = { kind: 'mismatch', fingerprint: data.actual, expected: typeof data.expected === 'string' ? data.expected : '', hostname: typeof data.hostname === 'string' ? data.hostname : this.host.hostname, port: typeof data.port === 'number' ? data.port : this.host.port };
+            this.status = 'auth'; this.notify();
+        } else if (res.status === 422 && code === 'passphrase_invalid') {
+            this.auth = { kind: 'passphrase_invalid', authType: 'key', hasStoredKey: data.hasStoredKey === true };
+            this.status = 'auth'; this.message = ERROR_TEXT.passphrase_invalid!; this.notify();
+        } else if (res.status === 409 && code === 'credential_mismatch') {
+            this.fail(ERROR_TEXT.credential_mismatch!);
+        } else if (res.status === 403 && code === 'admin_trust_required') {
+            this.fail(ERROR_TEXT.admin_trust_required!);
+        } else if (res.status === 401 && code === 'auth_failed') {
+            this.auth = { kind: 'auth_failed', authType, hasStoredKey: data.hasStoredKey === true };
+            this.status = 'auth'; this.message = 'Authentication failed — check username, password, or key passphrase'; this.notify();
+        } else if (res.status === 403) {
+            this.fail('Technician or Administrator permission is required to open an SSH terminal.');
+        } else if (res.status === 429) {
+            this.fail('Too many active terminal sessions. Close an open tab and try again.');
+        } else if (res.status === 404) {
+            if (code === 'unknown_host' || code === 'host_not_found') this.fail('This host no longer exists. Refresh the inventory and try again.');
+            else this.fail('The in-browser SSH terminal is not available on this server yet. You can still connect with your own SSH client.', true);
+        } else {
+            this.fail(`Could not open the terminal (${code || `HTTP ${res.status}`}).`);
+        }
+    }
+
+    private open(sid: string, gen: number) {
+        const es = new EventSource(`${SSH_API}/${encodeURIComponent(sid)}/stream`, { withCredentials: true });
+        this.es = es;
+        const live = () => gen === this.gen && this.es === es;
+        const markUp = () => { if (live() && this.status === 'connecting') { this.status = 'connected'; this.notify(); this.handle?.fit(); } };
+        es.onopen = markUp;
+        es.addEventListener('ready', ev => {
+            if (!live()) return;
+            try {
+                const d = JSON.parse((ev as MessageEvent<string>).data) as { cols?: unknown; rows?: unknown };
+                if (typeof d.cols === 'number' && typeof d.rows === 'number') { this.sentCols = d.cols; this.sentRows = d.rows; }
+            } catch { /* ignore */ }
+            markUp(); this.handle?.fit();
+        });
+        es.addEventListener('data', ev => {
+            if (!live()) return;
+            markUp();
+            try {
+                const d = JSON.parse((ev as MessageEvent<string>).data) as { b64?: unknown };
+                if (typeof d.b64 !== 'string') return;
+                const text = this.decoder.decode(b64Bytes(d.b64), { stream: true });
+                const before = this.term.sb.length;
+                this.term.feed(text);
+                if (this.scrollOff > 0) this.scrollOff += Math.max(0, this.term.sb.length - before);
+                this.schedulePaint();
+            } catch { /* malformed chunk */ }
+        });
+        es.addEventListener('exit', ev => {
+            if (!live()) return;
+            let d: { code?: unknown; signal?: unknown; reason?: unknown } = {};
+            try { d = JSON.parse((ev as MessageEvent<string>).data) as typeof d; } catch { /* ignore */ }
+            const reason = typeof d.reason === 'string' && d.reason ? d.reason : typeof d.code === 'number' ? `exit code ${d.code}` : typeof d.signal === 'string' && d.signal ? `signal ${d.signal}` : 'session closed';
+            this.stopStream(); this.clearTimers(); this.sessionId = null;
+            this.status = 'exited'; this.message = cleanLine(reason);
+            this.note(`Session ended: ${reason}`); this.notify();
+        });
+        es.onerror = () => {
+            if (!live() || this.status === 'exited') return;
+            this.stopStream();
+            this.status = 'error'; this.message = 'The terminal connection was lost.';
+            this.note('Connection lost'); this.notify();
+        };
+    }
+
+    cancelAuth() { if (this.status === 'auth') this.fail(this.hostKey ? 'Connection cancelled — the host key was not trusted.' : 'Sign-in cancelled.'); }
+    /** Retries the connect with the fingerprint the user just approved, preserving the pending credentials. */
+    trustHostKey() {
+        const key = this.hostKey; const creds = this.pending ?? {};
+        if (!key || this.status !== 'auth') return;
+        void this.connect(creds, key.kind === 'mismatch' ? { trustFingerprint: key.fingerprint, replaceHostKey: true } : { trustFingerprint: key.fingerprint });
+    }
+    disconnect() {
+        this.gen++; this.release();
+        if (this.status !== 'exited' && this.status !== 'error') { this.status = 'exited'; this.message = 'Disconnected.'; this.note('Disconnected'); }
+        this.notify();
+    }
+    dispose() {
+        this.gen++; this.release(); this.handle = null; this.pending = null; window.clearTimeout(this.noticeTimer);
+        if (this.raf) { cancelAnimationFrame(this.raf); this.raf = 0; }
+    }
+    private gone(closed = false) {
+        this.stopStream(); this.clearTimers(); this.sessionId = null;
+        this.status = 'exited'; this.message = closed ? 'The session was closed.' : 'The session is no longer available.';
+        this.note(closed ? 'Session closed' : 'Session is no longer available'); this.notify();
+    }
+
+    private async post(sid: string, path: string, body: unknown): Promise<void> {
+        try {
+            const res = await fetch(`${SSH_API}/${encodeURIComponent(sid)}/${path}`, {
+                method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+            });
+            if (res.status === 429 || res.status === 410) {
+                const body = await res.json().catch(() => null) as { error?: unknown } | null;
+                const code = typeof body?.error === 'string' ? body.error : '';
+                if (res.status === 429) {
+                    if (code === 'input_backpressure' && sid === this.sessionId) this.flash('Terminal input is backed up — slow down; some input may be dropped.');
+                    return;
+                }
+                if (sid === this.sessionId) this.gone(code === 'session_closed');
+                return;
+            }
+            if (res.status === 404 && sid === this.sessionId) this.gone();
+        } catch { /* transient; the stream reports real failures */ }
+    }
+
+    /** ~8 ms batching; control keys and pastes flush at once. */
+    send(data: string) {
+        if (!data || !this.live) return;
+        this.queue += data;
+        if (data.length > 1 || /[\x00-\x1f\x7f]/.test(data)) this.flush();
+        else if (!this.flushTimer) this.flushTimer = window.setTimeout(() => this.flush(), 8);
+    }
+    private flush() {
+        window.clearTimeout(this.flushTimer); this.flushTimer = 0;
+        const sid = this.sessionId; const data = this.queue; this.queue = '';
+        if (!sid || !data) return;
+        for (const part of splitInput(data)) this.chain = this.chain.then(() => this.post(sid, 'input', { data: part }));
+    }
+    type(data: string) { this.scrollOff = 0; this.send(data); }
+    paste(text: string) {
+        const clean = text.replace(/\x1b/g, '').replace(/\r\n|\n/g, '\r');
+        if (!clean) return;
+        this.type(this.term.bracketed ? `\x1b[200~${clean}\x1b[201~` : clean);
+    }
+    requestResize(cols: number, rows: number) {
+        lastCols = cols; lastRows = rows;
+        window.clearTimeout(this.resizeTimer);
+        this.resizeTimer = window.setTimeout(() => {
+            const sid = this.sessionId;
+            if (!sid || (cols === this.sentCols && rows === this.sentRows)) return;
+            this.sentCols = cols; this.sentRows = rows;
+            this.chain = this.chain.then(() => this.post(sid, 'resize', { cols, rows }));
+        }, 120);
+    }
+    scrollBy(lines: number) {
+        if (this.term.alt) return;
+        this.scrollOff = clampInt(this.scrollOff + lines, 0, this.term.sb.length);
+        this.schedulePaint();
+    }
+    clear() {
+        this.term.clearAll(); this.scrollOff = 0;
+        if (this.live && !this.term.alt) this.send('\x0c');
+        this.schedulePaint();
+    }
+    async copy(): Promise<boolean> { return copyText(this.handle?.selection() || this.term.dump()); }
+}
+
+/* -------------------------------------------------------------------------- */
+/* In-browser SSH terminal: views                                             */
+/* -------------------------------------------------------------------------- */
+
+const PROBE_LEN = 50;
+
+function TermView({ s, onOs, onCopyCli, onReconnect }: { s: TermSession; onOs: () => void; onCopyCli: () => void; onReconnect: () => void }) {
+    const screenRef = useRef<HTMLDivElement>(null);
+    const railRef = useRef<HTMLDivElement>(null);
+    const rowsRef = useRef<HTMLDivElement>(null);
+    const probeRef = useRef<HTMLSpanElement>(null);
+    const [scrolled, setScrolled] = useState(false);
+
+    useEffect(() => {
+        const screen = screenRef.current; const rowsEl = rowsRef.current; const probe = probeRef.current;
+        const rail = railRef.current;
+        if (!screen || !rowsEl || !probe || !rail) return undefined;
+        const t = s.term; const cache: string[] = []; let liveBtn = false;
+        const paint = () => {
+            const sbLen = t.sb.length;
+            if (t.alt) s.scrollOff = 0;
+            s.scrollOff = clampInt(s.scrollOff, 0, sbLen);
+            const off = s.scrollOff;
+            while (rowsEl.childElementCount > t.rows) { rowsEl.lastElementChild?.remove(); cache.pop(); }
+            while (rowsEl.childElementCount < t.rows) { const d = document.createElement('div'); d.className = 'rmt-term-row'; rowsEl.appendChild(d); cache.push(''); }
+            for (let r = 0; r < t.rows; r++) {
+                const idx = sbLen - off + r;
+                const line = idx < sbLen ? t.sb[idx] : t.grid[idx - sbLen];
+                const cur = off === 0 && t.showCursor && r === t.cy ? t.cx : -1;
+                const html = rowHtml(line, t.cols, cur);
+                if (html !== cache[r]) { cache[r] = html; const el = rowsEl.children[r]; if (el) el.innerHTML = html; }
+            }
+            // Keep native dragging and touch scrolling without mounting every history row.
+            const history = t.alt ? 0 : sbLen;
+            const spacer = rail.firstElementChild as HTMLElement;
+            const height = `calc(100% + ${history * 17}px)`;
+            if (spacer.style.height !== height) spacer.style.height = height;
+            const top = (history - off) * 17;
+            if (Math.abs(rail.scrollTop - top) > 8.5) rail.scrollTop = top;
+            const want = off > 0;
+            if (want !== liveBtn) { liveBtn = want; setScrolled(want); }
+        };
+        const fit = () => {
+            const box = probe.getBoundingClientRect();
+            const cw = box.width / PROBE_LEN; const ch = box.height;
+            const availW = screen.clientWidth; const availH = screen.clientHeight;
+            if (!(cw > 1) || !(ch > 1) || availW < cw * 4 || availH < ch * 2) return;
+            const cols = Math.floor(availW / cw); const rows = Math.floor(availH / ch);
+            if (cols !== t.cols || rows !== t.rows) { t.resize(cols, rows); s.notify(); paint(); }
+            if (t.cols !== s.sentCols || t.rows !== s.sentRows) s.requestResize(t.cols, t.rows);
+        };
+        const handle: TermHandle = {
+            paint, fit,
+            focus: () => screen.focus({ preventScroll: true }),
+            selection: () => { const sel = window.getSelection(); return sel && sel.rangeCount > 0 && screen.contains(sel.anchorNode) ? sel.toString() : ''; },
+        };
+        s.handle = handle;
+        const ro = new ResizeObserver(() => fit());
+        ro.observe(screen);
+        const wheel = (e: WheelEvent) => {
+            const dir = Math.sign(e.deltaY);
+            if (!dir) return;
+            e.preventDefault();
+            if (t.alt) s.send((dir < 0 ? (t.appCursor ? '\x1bOA' : '\x1b[A') : (t.appCursor ? '\x1bOB' : '\x1b[B')).repeat(3));
+            else s.scrollBy(-dir * 3);
+        };
+        screen.addEventListener('wheel', wheel, { passive: false });
+        void document.fonts?.ready.then(fit).catch(() => undefined);
+        fit(); paint(); screen.focus({ preventScroll: true });
+        return () => { ro.disconnect(); screen.removeEventListener('wheel', wheel); if (s.handle === handle) s.handle = null; };
+    }, [s]);
+
+    const onKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+        if (e.nativeEvent.isComposing || e.metaKey) return;
+        const altGr = e.getModifierState('AltGraph');
+        const { key } = e;
+        if (e.ctrlKey && !altGr && e.shiftKey && key.toLowerCase() === 'c') { e.preventDefault(); e.stopPropagation(); void s.copy(); return; }
+        /* Ctrl+V / Ctrl+Shift+V fall through to the browser's paste event (see onPaste). */
+        if (e.ctrlKey && !altGr && key.toLowerCase() === 'v') return;
+        if (e.shiftKey && (key === 'PageUp' || key === 'PageDown')) {
+            e.preventDefault(); e.stopPropagation(); s.scrollBy((key === 'PageUp' ? 1 : -1) * Math.max(1, s.term.rows - 1)); return;
+        }
+        const seq = keySeq(e, altGr, s.term.appCursor);
+        if (seq === null) return;
+        e.preventDefault(); e.stopPropagation();
+        s.type(seq);
+    };
+    const onPaste = (e: ReactClipboardEvent<HTMLDivElement>) => {
+        e.preventDefault(); e.stopPropagation();
+        s.paste(e.clipboardData.getData('text'));
+    };
+
+    return (
+        <div className="rmt-term">
+            <div ref={screenRef} className="rmt-term-scr" tabIndex={0} role="textbox" aria-multiline="true" aria-label={`SSH terminal for ${s.host.name}`}
+                onKeyDown={onKeyDown} onPaste={onPaste}>
+                <div ref={rowsRef} className="rmt-term-rows" />
+                <span ref={probeRef} className="rmt-term-probe" aria-hidden="true">{'M'.repeat(PROBE_LEN)}</span>
+            </div>
+            <div ref={railRef} className="rmt-term-scroll" tabIndex={-1} aria-hidden="true"
+                onScroll={e => {
+                    const rail = e.currentTarget;
+                    const offset = Math.round((rail.scrollHeight - rail.clientHeight - rail.scrollTop) / 17);
+                    if (offset !== s.scrollOff) s.scrollBy(offset - s.scrollOff);
+                }}><div /></div>
+            {scrolled ? <button type="button" className="app-primary-button rmt-term-live" onClick={() => { s.scrollOff = 0; s.schedulePaint(); s.handle?.focus(); }}>↓ Live</button> : null}
+            {s.status === 'connecting' || s.status === 'auth' ? (
+                <div className="rmt-term-ovl" role="status"><div>
+                    <strong>{s.status === 'auth' ? (s.hostKey ? 'Waiting for host key confirmation…' : 'Waiting for sign-in…') : `Connecting to ${s.target}…`}</strong>
+                    <span style={{ fontSize: 12, opacity: 0.75 }}>{s.host.name}</span>
+                </div></div>
+            ) : null}
+            {s.status === 'error' ? (
+                <div className="rmt-term-ovl" role="alert"><div>
+                    <strong>{s.fallback ? 'In-browser terminal unavailable' : 'Terminal disconnected'}</strong>
+                    <span style={{ fontSize: 13 }}>{s.message}</span>
+                    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', justifyContent: 'center' }}>
+                        <button type="button" className="app-primary-button" onClick={onReconnect}>{s.fallback ? 'Retry' : 'Reconnect'}</button>
+                        {s.fallback ? <button type="button" className="app-secondary-button" onClick={onOs}>Open in OS SSH client</button> : null}
+                        {s.fallback ? <button type="button" className="app-secondary-button" onClick={onCopyCli}>Copy ssh command</button> : null}
+                    </div>
+                </div></div>
+            ) : null}
+            {s.status === 'exited' ? (
+                <div className="rmt-term-end" role="status">
+                    <span style={{ flex: 1 }}>Session ended{s.message ? ` — ${s.message}` : ''}</span>
+                    <button type="button" className="app-primary-button" style={{ padding: '3px 10px', fontSize: 12 }} onClick={onReconnect}>Reconnect</button>
+                </div>
+            ) : null}
+        </div>
+    );
+}
+
+function SshAuthModal({ s, onSubmit, onCancel }: { s: TermSession; onSubmit: (creds: SshCreds) => void; onCancel: () => void }) {
+    const hint = s.auth;
+    const [username, setUsername] = useState(s.typedUser || effectiveUser(s.host));
+    const [mode, setMode] = useState<'password' | 'key'>(hint?.kind === 'passphrase_required' || hint?.kind === 'passphrase_invalid' || hint?.authType === 'key' ? 'key' : 'password');
+    const [secret, setSecret] = useState('');
+    const submit = (event: FormEvent) => {
+        event.preventDefault();
+        const user = username.trim();
+        onSubmit({ ...(user ? { username: user } : {}), ...(secret ? (mode === 'key' ? { passphrase: secret } : { password: secret }) : {}) });
+    };
+    return (
+        <Modal title={`SSH sign-in · ${s.host.name}`} onClose={onCancel} width={440}>
+            <form onSubmit={submit} className="rmt-ssh-form" autoComplete="off">
+                <div className="rmt-mono rmt-muted">{s.target}</div>
+                {hint?.kind === 'auth_failed' ? <Note kind="error">Authentication failed — check username, password, or key passphrase</Note> : null}
+                {hint?.kind === 'passphrase_invalid' ? <Note kind="error">{ERROR_TEXT.passphrase_invalid}</Note> : null}
+                {hint?.kind === 'passphrase_required' ? <Note kind="info">{hint.hasStoredKey ? 'The stored private key for this host is passphrase-protected.' : 'This host’s private key is passphrase-protected.'} Enter its passphrase to continue.</Note> : null}
+                {hint?.kind === 'auth_required' ? <Note kind="info">Enter your SSH credentials.{hint.hasStoredKey ? ' A stored key is available.' : ''}</Note> : null}
+                <Field label="Username"><input className="app-input" value={username} maxLength={128} autoComplete="off" spellCheck={false} onChange={e => setUsername(e.target.value)} /></Field>
+                <div className="rmt-pills" role="group" aria-label="Authentication method">
+                    <button type="button" className="rmt-pill" aria-pressed={mode === 'password'} onClick={() => { if (mode !== 'password') { setMode('password'); setSecret(''); } }}>Password</button>
+                    <button type="button" className="rmt-pill" aria-pressed={mode === 'key'} onClick={() => { if (mode !== 'key') { setMode('key'); setSecret(''); } }}>Key passphrase</button>
+                </div>
+                <Field label={mode === 'key' ? 'Private key passphrase (leave blank if none)' : 'Password'}>
+                    <input className="app-input" type="password" data-initial-focus={s.typedUser || effectiveUser(s.host) ? '' : undefined} value={secret} autoComplete="new-password" onChange={e => setSecret(e.target.value)} />
+                </Field>
+                <div className="rmt-muted" style={{ fontSize: 12 }}>Used for this connection only — never stored in the browser or the vault.</div>
+                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+                    <button type="button" className="app-secondary-button" onClick={onCancel}>Cancel</button>
+                    <button type="submit" className="app-primary-button" disabled={!username.trim() && !secret}>Connect</button>
+                </div>
+            </form>
+        </Modal>
+    );
+}
+
+function HostKeyModal({ s, onTrust, onCancel }: { s: TermSession; onTrust: () => void; onCancel: () => void }) {
+    const key = s.hostKey!;
+    const mismatch = key.kind === 'mismatch';
+    const [copied, setCopied] = useState('');
+    const copy = async (label: string, value: string) => { setCopied((await copyText(value)) ? label : 'failed'); };
+    const print = (label: string, value: string, tint?: string) => (
+        <div className="rmt-fingerprint">
+            <div className="rmt-between"><span className="rmt-h">{label}</span>
+                <button type="button" className="rmt-pill" aria-label={`Copy ${label}`} disabled={!value} onClick={() => void copy(label, value)}>{copied === label ? 'Copied' : 'Copy'}</button>
+            </div>
+            <code className="rmt-pre rmt-mono" style={tint ? { borderColor: tint } : undefined} aria-label={label}>{value || 'unknown'}</code>
+        </div>
+    );
+    return (
+        <Modal title={mismatch ? 'SSH host key changed' : 'Trust SSH host fingerprint'} onClose={onCancel} width={540}>
+            <div className="rmt-ssh-form">
+                <div><strong>{s.host.name}</strong> <span className="rmt-muted rmt-mono">{bare(key.hostname)}:{key.port}</span></div>
+                {mismatch ? (
+                    <Note kind="error">
+                        <strong>Warning — the server fingerprint has changed</strong> The server may have been rebuilt or reinstalled — or someone may be intercepting the connection (MITM).
+                        Your vaulted credentials were <strong>not</strong> sent. Only continue if you can verify the new fingerprint with the server owner.
+                    </Note>
+                ) : (
+                    <Note kind="info">This is your first connection to this host. Verify the fingerprint below matches your server (for example with <code className="rmt-mono">ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub</code>) before trusting it.</Note>
+                )}
+                {mismatch ? (
+                    <>
+                        {print('Expected (pinned)', key.expected)}
+                        {print('Received (server)', key.fingerprint, '#ef4444')}
+                    </>
+                ) : print('SHA-256 fingerprint', key.fingerprint)}
+                {copied === 'failed' ? <span className="rmt-muted" role="status" style={{ fontSize: 12 }}>Copy failed — select the text manually.</span> : null}
+                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, flexWrap: 'wrap' }}>
+                    <button type="button" className="app-secondary-button" data-cancel onClick={onCancel}>Cancel</button>
+                    <button type="button" className={mismatch ? 'app-secondary-button rmt-danger' : 'app-primary-button'} onClick={onTrust}>
+                        {mismatch ? 'Replace Fingerprint & Connect (Admin)' : 'Trust & Connect'}
+                    </button>
+                </div>
+            </div>
+        </Modal>
+    );
+}
+
+function SnippetRunModal({ snippet, onClose, onSend }: { snippet: Snippet; onClose: () => void; onSend: (text: string, enter: boolean) => void }) {
+    const [values, setValues] = useState<Record<string, string>>({});
+    const text = substitute(snippet.command, values);
+    const unresolved = /\{\{\s*[A-Za-z_][A-Za-z0-9_]{0,31}\s*\}\}/.test(text);
+    return (
+        <Modal title={`Send “${snippet.name}”`} onClose={onClose} width={500}>
+            <div className="rmt-vars">
+                {snippet.variables.map(name => (
+                    <Field key={name} label={`{{${name}}}`}><input spellCheck={false} className="app-input rmt-mono" value={values[name] ?? ''} placeholder={name} onChange={e => setValues(c => ({ ...c, [name]: e.target.value }))} /></Field>
+                ))}
+            </div>
+            <div className="rmt-command"><div className="rmt-h rmt-mono">&gt;_ Command preview</div><pre className="rmt-pre rmt-mono" aria-label="Command preview">{text}</pre></div>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, flexWrap: 'wrap' }}>
+                <button type="button" className="app-secondary-button" onClick={onClose}>Cancel</button>
+                <button type="button" className="app-secondary-button" disabled={unresolved} onClick={() => onSend(text, false)}>Insert (no Enter)</button>
+                <button type="button" className="app-primary-button" disabled={unresolved} onClick={() => onSend(text, true)}>Run</button>
+            </div>
+        </Modal>
+    );
+}
+
+const STATUS_COLOR: Record<TermStatus, string> = { connecting: '#f59e0b', auth: '#f59e0b', connected: '#22c55e', exited: '#94a3b8', error: '#ef4444' };
+const STATUS_LABEL: Record<TermStatus, string> = { connecting: 'Connecting', auth: 'Sign-in needed', connected: 'Connected', exited: 'Ended', error: 'Error' };
+
+function TerminalWorkspace({ sessions, activeKey, hosts, snippets, onSelect, onClose, onReconnect, onNewSession, onQuick, onOpenHost, onOsLaunch, onCopyCli }: {
+    sessions: TermSession[]; activeKey: string | null; hosts: Host[]; snippets: Snippet[];
+    onSelect: (key: string) => void; onClose: (key: string) => void; onReconnect: (s: TermSession, creds?: SshCreds) => void;
+    onNewSession: () => void; onQuick: () => void; onOpenHost: (host: Host) => void; onOsLaunch: (host: Host) => void; onCopyCli: (host: Host) => void;
+}) {
+    const active = sessions.find(x => x.key === activeKey) ?? sessions[0] ?? null;
+    const boxRef = useRef<HTMLDivElement>(null);
+    const [fs, setFs] = useState(false);
+    const [expanded, setExpanded] = useState(false);
+    const [runSnippet, setRunSnippet] = useState<Snippet | null>(null);
+    const [notice, setNotice] = useState('');
+    const sshSnippets = useMemo(() => snippets.filter(sn => sn.protocols.length === 0 || sn.protocols.includes('ssh')), [snippets]);
+    const recent = useMemo(() => hosts.filter(h => h.protocol === 'ssh')
+        .sort((a, b) => Number(b.pinned) - Number(a.pinned) || (Date.parse(b.lastConnectedAt ?? '') || 0) - (Date.parse(a.lastConnectedAt ?? '') || 0)).slice(0, 8), [hosts]);
+
+    useEffect(() => {
+        const on = () => setFs(document.fullscreenElement !== null && document.fullscreenElement === boxRef.current);
+        document.addEventListener('fullscreenchange', on);
+        return () => document.removeEventListener('fullscreenchange', on);
+    }, []);
+    useEffect(() => { if (!notice) return undefined; const timer = setTimeout(() => setNotice(''), 2200); return () => clearTimeout(timer); }, [notice]);
+
+    useEffect(() => {
+        const box = boxRef.current;
+        if (!box || !active) return;
+        const fit = () => {
+            const top = Math.max(0, box.getBoundingClientRect().top);
+            box.style.setProperty('--term-top', `${Math.ceil(top) + 24}px`);
+        };
+        const observer = new ResizeObserver(fit);
+        observer.observe(box.closest('.rmt') ?? box);
+        window.addEventListener('resize', fit);
+        fit();
+        const selected = box.querySelector<HTMLElement>('.rmt-stab[aria-selected=true]');
+        if (selected?.parentElement) {
+            const strip = selected.parentElement;
+            const delta = selected.getBoundingClientRect().left - strip.getBoundingClientRect().left;
+            strip.scrollLeft += Math.min(0, delta - 4) + Math.max(0, delta + selected.offsetWidth + 4 - strip.clientWidth);
+        }
+        return () => { observer.disconnect(); window.removeEventListener('resize', fit); };
+    }, [active, expanded, fs]);
+
+    if (!active) {
+        return (
+            <div className="app-panel rmt-welcome">
+                <span className="rmt-pre rmt-mono" style={{ color: '#99f6e4', fontSize: 18, lineHeight: 1 }} aria-hidden="true">&gt;_</span>
+                <h2 style={{ margin: 0, fontSize: 19 }}>Start an SSH session</h2>
+                <p className="rmt-muted">Connect from your browser. Sessions stay open while you switch between Remote tabs.</p>
+                <div className="rmt-pills">
+                    <button type="button" className="app-primary-button" onClick={onQuick}>+ Quick Connect</button>
+                    <button type="button" className="app-secondary-button" onClick={onNewSession}>Browse hosts</button>
+                </div>
+                {recent.length > 0 ? (
+                    <>
+                        <p className="rmt-h" style={{ marginTop: 12 }}>Saved SSH hosts</p>
+                        <div className="rmt-pills">
+                            {recent.map(h => <button key={h.id} type="button" className="rmt-pill rmt-launch" title={h.hostname} onClick={() => onOpenHost(h)}>{h.pinned ? '★ ' : '› '}{h.name}</button>)}
+                        </div>
+                    </>
+                ) : null}
+            </div>
+        );
+    }
+
+    const toggleFs = () => {
+        const box = boxRef.current;
+        if (!box) return;
+        if (document.fullscreenElement) { void document.exitFullscreen().catch(() => undefined); return; }
+        if (expanded) { setExpanded(false); return; }
+        if (typeof box.requestFullscreen === 'function') box.requestFullscreen().catch(() => setExpanded(true)); else setExpanded(true);
+    };
+    const sendText = (text: string, enter: boolean) => {
+        active.type(`${text.replace(/[\r\n]+$/, '').replace(/\r?\n/g, '\r')}${enter ? '\r' : ''}`);
+        active.handle?.focus();
+    };
+    const doCopy = async () => setNotice((await active.copy()) ? 'Copied' : 'Copy failed');
+    const doPaste = async () => {
+        try { active.paste(await navigator.clipboard.readText()); active.handle?.focus(); } catch { setNotice('Clipboard blocked — press Ctrl+Shift+V in the terminal'); }
+    };
+    const ended = active.status === 'exited' || active.status === 'error';
+
+    return (
+        <div ref={boxRef} className={`rmt-termbox${expanded ? ' rmt-termbox-exp' : ''}`}>
+            <div className="rmt-sess" role="tablist" aria-label="Terminal sessions">
+                {sessions.map(x => (
+                    <div key={x.key} className="rmt-stab" role="tab" aria-selected={x.key === active.key}>
+                        <button type="button" className="rmt-stab-main" onClick={() => onSelect(x.key)} title={`${x.target} · ${STATUS_LABEL[x.status]}${x.title ? ` · ${x.title}` : ''}`}>
+                            <span className={`rmt-dot${x.status === 'connecting' || x.status === 'auth' ? ' rmt-pulse' : ''}`} style={{ background: STATUS_COLOR[x.status] }} />
+                            <span className="rmt-stab-name">{x.host.name}</span>
+                            {x.title ? <span className="rmt-stab-sub rmt-truncate">{x.title}</span> : null}
+                        </button>
+                        {x.status === 'exited' || x.status === 'error' ? <button type="button" className="rmt-icon" aria-label={`Reconnect ${x.host.name}`} title="Reconnect" onClick={() => onReconnect(x)}>↻</button> : null}
+                        <button type="button" className="rmt-icon" aria-label={`Close ${x.host.name}`} title="Close tab" onClick={() => onClose(x.key)}>×</button>
+                    </div>
+                ))}
+                <button type="button" className="rmt-pill" onClick={onNewSession}>+ New</button>
+                <button type="button" className="rmt-pill" onClick={onQuick}>+ Quick Connect</button>
+            </div>
+
+            <div className="rmt-ttool">
+                <div className="rmt-toolgroup">
+                    <span className="rmt-mono rmt-truncate" style={{ maxWidth: 'min(100%,320px)', fontWeight: 600 }} title={active.target}>{active.target}</span>
+                    <span className="rmt-badge rmt-tone" style={tone(STATUS_COLOR[active.status])}>{STATUS_LABEL[active.status]}</span>
+                    <span className="rmt-muted rmt-mono" title="Terminal size">{active.term.cols} × {active.term.rows}</span>
+                </div>
+                <div className="rmt-toolgroup">
+                    <select className="app-input" aria-label="Send snippet" value="" disabled={!active.live || sshSnippets.length === 0}
+                        onChange={e => {
+                            const sn = sshSnippets.find(x => x.id === e.target.value);
+                            if (!sn) return;
+                            if (sn.variables.length > 0) setRunSnippet(sn); else sendText(sn.command, true);
+                        }}>
+                        <option value="">{sshSnippets.length === 0 ? 'No SSH snippets' : 'Send snippet…'}</option>
+                        {sshSnippets.map(sn => <option key={sn.id} value={sn.id}>{sn.category} · {sn.name}{sn.variables.length ? ' …' : ''}</option>)}
+                    </select>
+                    <button type="button" className="app-secondary-button" onClick={() => onReconnect(active)} disabled={active.status === 'connecting'}>Reconnect</button>
+                    <button type="button" className="app-secondary-button" onClick={() => { active.clear(); active.handle?.focus(); }}>Clear</button>
+                    <button type="button" className="app-secondary-button" onClick={() => void doCopy()} title="Copy selection (or the whole buffer). Ctrl+Shift+C">Copy</button>
+                    <button type="button" className="app-secondary-button" onClick={() => void doPaste()} disabled={!active.live} title="Paste. Ctrl+Shift+V">Paste</button>
+                    <button type="button" className="app-secondary-button" onClick={toggleFs}>{fs || expanded ? 'Exit fullscreen' : 'Fullscreen'}</button>
+                    <button type="button" className="app-secondary-button rmt-danger" onClick={() => active.disconnect()} disabled={ended}>Disconnect</button>
+                </div>
+                {notice || active.notice ? <span className="rmt-muted" role="status" style={{ fontSize: 12 }}>{notice || active.notice}</span> : null}
+            </div>
+
+            <TermView key={active.key} s={active} onOs={() => onOsLaunch(active.host)} onCopyCli={() => onCopyCli(active.host)} onReconnect={() => onReconnect(active)} />
+
+            {active.status === 'auth' && active.hostKey ? (
+                <HostKeyModal key={`${active.key}-${active.hostKey.kind}-${active.hostKey.fingerprint}`} s={active} onCancel={() => active.cancelAuth()} onTrust={() => active.trustHostKey()} />
+            ) : null}
+            {active.status === 'auth' && active.auth ? (
+                <SshAuthModal key={`${active.key}-${active.auth.kind}-${active.message}`} s={active} onCancel={() => active.cancelAuth()} onSubmit={creds => onReconnect(active, creds)} />
+            ) : null}
+            {runSnippet ? <SnippetRunModal snippet={runSnippet} onClose={() => setRunSnippet(null)} onSend={(text, enter) => { setRunSnippet(null); sendText(text, enter); }} /> : null}
+        </div>
+    );
+}
+
+/* -------------------------------------------------------------------------- */
+/* Page state                                                                 */
+/* -------------------------------------------------------------------------- */
+
+type TabId = 'hosts' | 'terminal' | 'snippets' | 'credentials' | 'audit';
 type Filter = 'all' | 'pinned' | Protocol;
 type Toast = { kind: 'error' | 'info'; text: string } | null;
 
@@ -837,8 +1991,18 @@ function RemotePage({ apiBase }: PageProps) {
         | { kind: 'credential'; credential: Credential | null } | { kind: 'snippet'; snippet: Snippet | null }
         | { kind: 'delete'; label: string; run: () => Promise<void> } | null>(null);
     const importRef = useRef<HTMLInputElement>(null);
+    const [sessions, setSessions] = useState<TermSession[]>([]);
+    const [activeKey, setActiveKey] = useState<string | null>(null);
+    const [, bump] = useReducer((n: number) => n + 1, 0);
+    const sessionsRef = useRef<TermSession[]>([]);
+    sessionsRef.current = sessions;
+    useEffect(() => {
+        const hide = () => { for (const s of sessionsRef.current) s.dispose(); };
+        window.addEventListener('pagehide', hide);
+        return () => { window.removeEventListener('pagehide', hide); hide(); };
+    }, []);
 
-    const say = useCallback((kind: 'error' | 'info', text: string) => setToast({ kind, text }), []);
+    const say =useCallback((kind: 'error' | 'info', text: string) => setToast({ kind, text }), []);
     useEffect(() => { if (toast?.kind === 'info') { const t = setTimeout(() => setToast(null), 4000); return () => clearTimeout(t); } return undefined; }, [toast]);
 
     const loadCore = useCallback(async () => {
@@ -888,6 +2052,19 @@ function RemotePage({ apiBase }: PageProps) {
         await openLaunch(base, launch);
         say('info', host.protocol === 'rdp' ? `Downloaded ${host.name}.rdp` : `Launching ${launch.uri}`);
     });
+    const openTerminal = (host: Host) => {
+        const s = new TermSession(host, bump);
+        setSessions(current => [...current, s]); setActiveKey(s.key); setTab('terminal');
+        void s.connect();
+    };
+    const closeSession = (key: string) => {
+        const index = sessions.findIndex(x => x.key === key);
+        sessions[index]?.dispose();
+        const rest = sessions.filter(x => x.key !== key);
+        setSessions(rest);
+        setActiveKey(current => (current === key ? rest[Math.max(0, index - 1)]?.key ?? null : current));
+    };
+    const copyCli = (host: Host) => { void copyText(cliFor(host)).then(ok => say(ok ? 'info' : 'error', ok ? 'Copied CLI command.' : 'Copy failed — select the command manually.')); };
     const probe = (host: Host) => run(`p:${host.id}`, async () => patchHost((await api<{ host: Host }>(base, `hosts/${host.id}/probe`, 'POST')).host));
     const probeVisible = () => run('probe-all', async () => {
         const ids = visible.map(h => h.id);
@@ -954,7 +2131,7 @@ function RemotePage({ apiBase }: PageProps) {
             </header>
             {toast ? <div style={{ marginBottom: 10 }}><Note kind={toast.kind}>{toast.text}</Note></div> : null}
 
-            <div className="rmt-shell">
+            <div className={tab === 'terminal' ? 'rmt-shell rmt-shell-terminal' : 'rmt-shell'}>
                 <aside className="app-panel rmt-side" aria-label="Remote navigation">
                     <button type="button" className="app-primary-button" onClick={() => setModal({ kind: 'quick' })}><span className="rmt-mono" aria-hidden="true">&gt;_</span> Quick Connect</button>
                     <div>
@@ -1009,7 +2186,7 @@ function RemotePage({ apiBase }: PageProps) {
 
                 <section className="rmt-main" aria-label="Remote content">
                     <div className="rmt-tabs" role="tablist">
-                        {([['hosts', 'Hosts'], ['snippets', 'Snippets'], ['credentials', 'Credentials Vault'], ['audit', 'Audit Log']] as const).map(([id, label]) => (
+                        {([['hosts', 'Hosts'], ['terminal', sessions.length > 0 ? `Terminal (${sessions.length})` : 'Terminal'], ['snippets', 'Snippets'], ['credentials', 'Credentials Vault'], ['audit', 'Audit Log']] as const).map(([id, label]) => (
                             <button key={id} type="button" role="tab" className="rmt-tab" aria-selected={tab === id} onClick={() => setTab(id)}>{label}</button>
                         ))}
                     </div>
@@ -1041,8 +2218,9 @@ function RemotePage({ apiBase }: PageProps) {
                                     {visible.map(host => (
                                         <HostCard key={host.id} host={host} folder={host.folderId ? folderById.get(host.folderId) ?? null : null}
                                             contactName={contactName(host.contactId)} ticketLabel={ticketLabel(host.ticketId)} busy={busy === `c:${host.id}` || busy === `p:${host.id}`}
-                                            onConnect={() => void connect(host)}
-                                            onCopy={() => { void copyText(cliFor(host)).then(ok => say(ok ? 'info' : 'error', ok ? 'Copied CLI command.' : 'Copy failed — select the command manually.')); }}
+                                            onConnect={() => (host.protocol === 'ssh' ? openTerminal(host) : void connect(host))}
+                                            onOsLaunch={() => void connect(host)}
+                                            onCopy={() => copyCli(host)}
                                             onProbe={() => void probe(host)} onPin={() => void togglePin(host)}
                                             onEdit={() => setModal({ kind: 'host', host, initial: draftFromHost(host) })} onDelete={() => deleteHost(host)}
                                             onDownloadVnc={() => void exportFile(`hosts/${host.id}/download/vnc`, 'host.vnc')} />
@@ -1050,6 +2228,14 @@ function RemotePage({ apiBase }: PageProps) {
                                 </div>
                             )}
                         </>
+                    ) : null}
+
+                    {tab === 'terminal' ? (
+                        <TerminalWorkspace sessions={sessions} activeKey={activeKey} hosts={hosts} snippets={snippets}
+                            onSelect={setActiveKey} onClose={closeSession}
+                            onReconnect={(s, creds) => { setActiveKey(s.key); void s.connect(creds); }}
+                            onNewSession={() => setTab('hosts')} onQuick={() => setModal({ kind: 'quick' })}
+                            onOpenHost={openTerminal} onOsLaunch={host => void connect(host)} onCopyCli={copyCli} />
                     ) : null}
 
                     {!loading && tab === 'snippets' ? (
@@ -1135,7 +2321,7 @@ function RemotePage({ apiBase }: PageProps) {
                     onSave={async (q, connectAfter) => {
                         const saved = (await api<{ host: Host }>(base, 'hosts', 'POST', quickBody(q))).host;
                         setHosts(c => [saved, ...c]); setModal(null);
-                        if (connectAfter) await connect(saved); else say('info', `Saved ${saved.name}.`);
+                        if (connectAfter) { if (saved.protocol === 'ssh') openTerminal(saved); else await connect(saved); } else say('info', `Saved ${saved.name}.`);
                     }} />
             ) : null}
             {modal?.kind === 'credential' ? (
