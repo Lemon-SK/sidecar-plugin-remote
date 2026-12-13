@@ -10,7 +10,7 @@
  * Every data call is a same-origin `fetch` against `/api/p/plugin.remote/...`. Credential secrets are WRITE-ONLY here: the
  * UI only ever learns `hasSecret`.
  */
-import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react';
 import type { ClipboardEvent as ReactClipboardEvent, CSSProperties, DragEvent, FormEvent, KeyboardEvent as ReactKeyboardEvent, ReactNode } from 'react';
 
 /* -------------------------------------------------------------------------- */
@@ -224,12 +224,114 @@ const CSS = `
 .rmt :is(button,a){cursor:pointer;white-space:normal}
 .rmt button:disabled{cursor:not-allowed;opacity:.55}
 .rmt :focus-visible{outline:2px solid #60a5fa;outline-offset:2px}
-.rmt-shell{display:grid;grid-template-columns:248px minmax(0,1fr);gap:18px;align-items:start}
+.rmt-shell{display:grid;grid-template-columns:300px minmax(0,1fr);gap:14px;align-items:start}
+.rmt-shell[data-side=closed]{grid-template-columns:0 minmax(0,1fr);column-gap:0}
+.rmt-shell[data-side=closed]>.rmt-side{visibility:hidden;opacity:0;pointer-events:none}
+@media(prefers-reduced-motion:no-preference){
+ .rmt-shell{transition:grid-template-columns .18s ease,column-gap .18s ease}
+ .rmt-side{transition:opacity .14s,visibility .14s}
+}
 .rmt-side,.rmt-main,.rmt-card,.rmt-body,.rmt-field{display:flex;flex-direction:column;gap:14px}
-.rmt-side{padding:14px;gap:16px}
-.rmt-side>div+div{padding-top:12px;border-top:1px solid var(--rmt-line)}
-.rmt-files,.rmt-side .rmt-pills{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
-.rmt-files button:first-child{grid-column:1/-1}
+.rmt-side{padding:10px;gap:8px;position:sticky;top:8px;height:max(350px,calc(100dvh - 100px));overflow:auto;scrollbar-width:thin}
+.rmt-sbar{display:flex;align-items:center;gap:6px;flex:none}
+.rmt-sbar .app-input{flex:1 1 0;min-width:0;min-height:32px;padding:4px 8px;font-size:13px}
+.rmt-sbar button{flex:none;min-height:32px;padding:4px 10px;font-size:12px;border-radius:8px}
+.rmt-spills{display:flex;gap:4px;flex-wrap:wrap;flex:none}
+.rmt-spills .rmt-pill{padding:3px 8px;font-size:11px}
+.rmt-tree{flex:1 1 auto;min-height:84px;scrollbar-gutter:stable;overflow-y:auto;overscroll-behavior:contain;display:flex;flex-direction:column;gap:1px;scrollbar-width:thin;margin:0 -4px;padding:0 4px}
+.rmt-frow,.rmt-hrow{display:flex;align-items:center;gap:2px;border-radius:7px;position:relative}
+.rmt-frow:hover,.rmt-hrow:hover,.rmt-hrow[aria-current=true]{background:var(--rmt-soft)}
+.rmt-hrow[aria-current=true]{background:#3b82f61c}
+.rmt-hrow[data-open=true]::before{content:"";position:absolute;left:1px;top:6px;bottom:6px;width:2px;border-radius:2px;background:#3b82f6}
+.rmt-fmain,.rmt-hmain{flex:1;display:flex;align-items:center;gap:6px;background:transparent;border:0;color:inherit;text-align:left;padding:5px 4px;border-radius:7px;font-size:13px;white-space:nowrap;overflow:hidden}
+.rmt-tree>div{flex:none}
+.rmt-fmain{font-weight:650;font-size:12px;min-height:32px}
+.rmt-hmain{gap:9px;padding-block:6px}
+.rmt-hname>span:first-child{font-weight:550}
+.rmt-hrow:focus-within,.rmt-frow:focus-within,.rmt-hrow[data-menu=true]{background:var(--rmt-soft)}
+.rmt-tree button:focus-visible,.rmt-sess button:focus-visible,.rmt-ftable button:focus-visible{outline-offset:-2px}
+.rmt-fmain b{margin-left:auto;font-size:11px;font-weight:600;color:var(--rmt-muted);font-variant-numeric:tabular-nums;padding-right:4px}
+.rmt-caret{width:10px;flex:none;color:var(--rmt-muted);font-size:10px}
+.rmt-hname{display:flex;flex-direction:column;min-width:0;flex:1;line-height:1.25}
+.rmt-hname>span:first-child{font-size:13px}
+.rmt-hsub{color:var(--rmt-muted);font-size:11px}
+.rmt-ptag{font-size:9px;font-weight:700;padding:1px 5px;border-radius:5px;flex:none;border:1px solid color-mix(in srgb,currentColor 35%,transparent)}
+.rmt-hact{display:flex;align-items:center;flex:none;gap:1px;padding-right:2px}
+@media(hover:hover) and (pointer:fine){
+ .rmt-hact{opacity:0;pointer-events:none;transition:opacity .12s}
+ :is(.rmt-frow,.rmt-hrow):is(:hover,:focus-within,[data-menu=true]) .rmt-hact{opacity:1;pointer-events:auto}
+}
+.rmt-hact .rmt-icon{width:27px;height:28px;font-size:13px;padding:0;line-height:1}
+.rmt-hact .rmt-icon:hover{color:var(--rmt-accent);background:var(--rmt-line)}
+.rmt-hmenu{position:fixed;inset:auto;margin:0;width:min(200px,100vw - 16px);max-height:calc(100dvh - 16px);overflow:auto;padding:5px;background:var(--rmt-surface);color:inherit;border:1px solid var(--rmt-line);border-radius:11px;box-shadow:0 10px 32px #02061738}
+.rmt-hmenu:popover-open{display:grid;gap:2px}
+.rmt-hmenu button{justify-content:flex-start;min-height:32px;font-size:12px;padding:5px 10px;border-radius:6px;border:0;text-align:left;background:transparent}
+.rmt-hmenu button:hover{background:var(--rmt-soft)}
+.rmt-hmenu button:last-child{border-top:1px solid var(--rmt-line);color:var(--rmt-danger)}
+.rmt-sfoot{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;flex:none;padding-top:8px;border-top:1px solid var(--rmt-line)}
+.rmt-sfoot button{min-height:30px;font-size:12px;padding:4px 6px;border-radius:8px}
+.rmt-sfoot button:first-child{grid-column:1/-1}
+.rmt-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.rmt-wsbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;border-bottom:1px solid var(--rmt-line);padding-bottom:6px}
+.rmt-wsbar .rmt-sess:empty{display:none}
+.rmt-wsbar .rmt-sess{flex:1 1 230px;min-width:0;padding:3px;scroll-padding:4px}
+.rmt-views{display:flex;gap:3px;flex-wrap:wrap;margin-left:auto;padding:3px;border:1px solid var(--rmt-line);background:var(--rmt-soft);border-radius:10px}
+.rmt-views .rmt-pill{padding:5px 8px;border-color:transparent;font-weight:550}
+@container remote (max-width:510px){
+ .rmt-views{width:100%;margin:0;gap:2px}
+ .rmt-views .rmt-pill{flex:auto;padding:5px;font-size:11px}
+ .rmt-hact .rmt-icon{width:26px;height:32px}
+}
+.rmt-selected{border-color:#3b82f6;box-shadow:0 0 0 2px #3b82f633}
+.rmt-fm{container:files / inline-size;display:flex;flex-direction:column;gap:10px}
+.rmt-fm-path{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(140px,22%);align-items:center;gap:7px}
+.rmt-fm-path .app-input{height:36px;padding:5px 10px;font-size:12px;width:100%}
+.rmt-path-edit{display:flex;align-items:center;gap:5px}
+.rmt-path-edit button{flex:none;font-size:12px;min-height:34px;padding:4px 10px}
+@container files (max-width:560px){
+ .rmt-fm-path{grid-template-columns:minmax(0,1fr) auto}
+ .rmt-fm-path>input{grid-column:1/-1}
+}
+.rmt-fm-path>.app-secondary-button{min-height:33px;font-size:12px;padding:5px 10px;border-radius:8px}
+.rmt-crumbs{display:flex;align-items:center;overflow-x:auto;scrollbar-width:thin;gap:1px;height:36px;border:1px solid var(--rmt-line);border-radius:8px;padding:2px 6px;min-height:33px}
+.rmt-crumbs>span{flex:none;max-width:100%}
+.rmt-crumbs button{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;background:transparent;border:0;color:inherit;padding:2px 5px;border-radius:5px;font-size:12px}
+.rmt-crumbs button:hover{background:var(--rmt-soft);color:var(--rmt-accent)}
+.rmt-crumbs button[aria-current=page]{color:var(--rmt-accent);background:#3b82f613;font-weight:700}
+.rmt-fm-list{position:relative;padding:0;overflow:hidden;min-height:220px}
+.rmt-fm-scroll{overflow:auto;max-height:max(220px,calc(100dvh - 330px));scrollbar-width:thin}
+.rmt-fm-list.rmt-drop-active{border-color:#3b82f6;background:#3b82f60f}
+.rmt-fm-drop{position:absolute;inset:4px;z-index:2;display:flex;align-items:center;justify-content:center;text-align:center;padding:16px;background:color-mix(in srgb,var(--rmt-surface) 90%,transparent);backdrop-filter:blur(3px);color:var(--rmt-accent);font-weight:650;pointer-events:none;border:2px dashed #3b82f6;border-radius:9px}
+.rmt-ftable{width:100%;border-collapse:collapse;font-size:13px;table-layout:fixed;text-align:left}
+.rmt-ftable th,.rmt-ftable td{padding:6px 9px;border-bottom:1px solid var(--rmt-line);vertical-align:middle;overflow:hidden}
+.rmt-ftable th{position:sticky;top:0;z-index:1;background:var(--rmt-surface);font-size:11px;font-weight:650;letter-spacing:.08em;text-transform:uppercase;color:var(--rmt-muted)}
+.rmt-ftable tbody tr:hover{background:var(--rmt-soft)}
+.rmt-ftable .rmt-fc-size{width:92px;text-align:right}
+.rmt-ftable .rmt-fc-perm{width:110px;text-align:center}
+.rmt-ftable .rmt-fc-time{width:200px}
+.rmt-ftable .rmt-fc-act{width:258px;text-align:right}
+.rmt-ftable td.rmt-mono{font-size:12px;font-variant-numeric:tabular-nums;color:var(--rmt-muted)}
+@container files (max-width:850px){.rmt-fc-time{display:none}}
+@container files (max-width:660px){.rmt-fc-perm{display:none}}
+@container files (max-width:555px){
+ .rmt-ftable,.rmt-ftable tbody{display:block}
+ .rmt-ftable thead{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+ .rmt-ftable tr{display:grid;grid-template-columns:minmax(0,1fr) auto;border-bottom:1px solid var(--rmt-line);padding:4px 0}
+ .rmt-ftable tr td{border:0;padding-block:4px}
+ .rmt-ftable td.rmt-fc-act,.rmt-ftable .rmt-empty{grid-column:1/-1;width:100%}
+ .rmt-ftable .rmt-fact button{min-height:32px;padding-inline:5px}
+}
+.rmt-fname{display:flex;align-items:center;gap:7px;width:100%;background:transparent;border:0;color:inherit;font-size:13px;text-align:left;padding:2px 0;white-space:nowrap}
+.rmt-fname:hover:not(:disabled){color:var(--rmt-accent)}
+.rmt-fact{display:flex;gap:4px;justify-content:flex-end}
+.rmt-fact button{white-space:nowrap;min-height:28px;font-size:11px;padding:2px 6px;border-radius:7px}
+.rmt .rmt-editor{width:100%;height:clamp(180px,85dvh - 205px,680px);font-size:13px;color-scheme:dark;caret-color:#93c5fd;background:#090f1b;color:#dce9ff;border:1px solid #334155;border-radius:9px;resize:none;white-space:pre;overflow:auto;tab-size:4;line-height:1.65;padding:14px 16px}
+.rmt-editor-foot{border-top:1px solid var(--rmt-line);padding-top:10px}
+.rmt-editor-foot>div{margin-left:auto}
+.rmt-editor-foot button{min-width:80px}
+.rmt-edit-state{flex:none;font-size:12px;font-weight:650;border-radius:6px;padding:3px 8px;background:var(--rmt-soft);color:var(--rmt-muted)}
+.rmt-edit-state[data-dirty=true]{background:#f59e0b24;color:#92400e}
+.dark .rmt-edit-state[data-dirty=true]{color:#fcd34d}
 .rmt-files button,.rmt-actions :is(button,a),.rmt-table button,.rmt-mini :is(button,a){min-height:32px;font-size:12px;padding:5px 8px;line-height:1.35;border-radius:8px}
 .rmt-pills,.rmt-bar,.rmt-actions,.rmt-tabs,.rmt-tags,.rmt-between{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .rmt-between{justify-content:space-between}
@@ -303,14 +405,11 @@ const CSS = `
 .rmt-stats>div+div{border-left:1px solid var(--rmt-line)}
 .rmt-mini{display:flex;align-items:center;gap:8px;padding:8px 0;border-top:1px solid var(--rmt-line)}
 .rmt a:hover{text-decoration:underline}
-@media(max-width:919px){.rmt-shell{grid-template-columns:minmax(0,1fr)}}
 @container remote (max-width:860px){
- .rmt-shell{grid-template-columns:minmax(0,1fr)}
- .rmt-side{display:grid;grid-template-columns:1fr 1fr}
- .rmt-side>button,.rmt-files{grid-column:1/-1}
- .rmt-side>div:nth-child(3){border:0;padding:0}
- .rmt-files{grid-template-columns:repeat(3,1fr)}
- .rmt-files button:first-child{grid-column:auto}
+ .rmt-shell[data-side]{grid-template-columns:minmax(0,1fr);transition:none}
+ .rmt-shell[data-side=closed]>.rmt-side{display:none}
+ .rmt-side{position:static;height:clamp(350px,58dvh,510px)}
+ .rmt-sbar button{padding-inline:7px}
 }
 @container remote (max-width:1050px){
  .rmt-table,.rmt-table tbody,.rmt-table tr{display:block}
@@ -322,9 +421,6 @@ const CSS = `
  .rmt-table td.rmt-tools{display:flex;gap:6px;justify-content:flex-end}
 }
 @container remote (max-width:510px){
- .rmt-side{display:flex}
- .rmt-files{grid-template-columns:1fr 1fr}
- .rmt-files button:first-child{grid-column:1/-1}
  .rmt-tab{padding:8px 6px;font-size:12px}
  .rmt-bar .rmt-grow{flex-basis:100%}
  .rmt-bar select{flex:1 1 110px;max-width:100%}
@@ -338,20 +434,21 @@ const CSS = `
 .rmt-ssh-actions{grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
 .rmt-ssh-actions>button:first-child{grid-column:1/-1}
 @container remote (max-width:320px){.rmt-ssh-actions{grid-template-columns:repeat(2,minmax(0,1fr))}}
-.rmt-shell-terminal{grid-template-columns:minmax(0,1fr)}
-.rmt-shell-terminal>.rmt-side{display:none}
 .rmt-termbox{--t-bg:#080e19;--t-fg:#e1ebfa;--t-cur:#99f6e4;display:flex;flex-direction:column;gap:10px;height:calc(100dvh - var(--term-top,220px));min-height:320px}
 .rmt-termbox-exp,.rmt-termbox:fullscreen{height:100dvh;padding:10px;background:var(--rmt-surface)}
 .rmt-termbox-exp{position:fixed;inset:0;z-index:100}
 .rmt-sess{display:flex;align-items:center;gap:6px;overflow-x:auto;flex:none;padding:4px;scrollbar-width:thin}
 .rmt-sess>.rmt-pill{flex:none;white-space:nowrap}
-.rmt-stab{display:flex;align-items:center;gap:2px;flex:none;max-width:min(80%,260px);padding:4px 6px 4px 10px;border:1px solid var(--rmt-line);border-radius:9px;color:var(--rmt-muted)}
+.rmt-stab{display:flex;align-items:center;gap:2px;flex:none;max-width:min(100%,300px);padding:4px 6px 4px 10px;border:1px solid var(--rmt-line);border-radius:9px;color:var(--rmt-muted)}
 .rmt-stab:hover{background:var(--rmt-soft)}
 .rmt-stab[aria-selected=true]{border-color:#3b82f699;background:#3b82f61c;color:var(--rmt-accent);box-shadow:inset 0 -2px #3b82f6}
-.rmt-stab .rmt-icon{flex:none}
+.rmt-stab .rmt-icon{flex:none;line-height:1;font-size:16px;opacity:.75}
+.rmt-stab .rmt-icon:hover,.rmt-stab .rmt-icon:focus-visible{opacity:1;color:var(--rmt-accent)}
+.rmt-stab .rmt-dot{width:7px;height:7px;box-shadow:0 0 0 2px var(--rmt-soft)}
+.rmt-stab .rmt-mode{flex:none;font-size:11px;font-weight:600}
 .rmt-stab .rmt-stab-main{display:flex;align-items:center;gap:6px;min-width:0;background:transparent;border:0;color:inherit;font-size:13px;padding:3px 2px;white-space:nowrap}
 .rmt-stab .rmt-stab-main span.rmt-stab-name{overflow:hidden;text-overflow:ellipsis;font-weight:600}
-.rmt-stab .rmt-stab-sub{color:var(--rmt-muted);font-size:11px;overflow:hidden;text-overflow:ellipsis;max-width:90px}
+.rmt-stab .rmt-stab-sub{color:var(--rmt-muted);font-size:11px;overflow:hidden;text-overflow:ellipsis;max-width:76px;flex-shrink:4}
 .rmt-pulse{animation:rmt-pulse 1s ease-in-out infinite}
 @keyframes rmt-pulse{50%{opacity:.35}}
 .rmt-ttool,.rmt-toolgroup{display:flex;flex-wrap:wrap;align-items:center;gap:7px}
@@ -486,12 +583,12 @@ const descendantIds = (folders: Folder[], id: string): Set<string> => {
 /* Modals                                                                     */
 /* -------------------------------------------------------------------------- */
 
-function FolderModal({ folders, folder, onClose, onSave }: {
-    folders: Folder[]; folder: Folder | null; onClose: () => void;
+function FolderModal({ folders, folder, parentId: initialParent, onClose, onSave }: {
+    folders: Folder[]; folder: Folder | null; parentId?: string | undefined; onClose: () => void;
     onSave: (value: { name: string; parentId: string | null; color: string }) => Promise<void>;
 }) {
     const [name, setName] = useState(folder?.name ?? '');
-    const [parentId, setParentId] = useState(folder?.parentId ?? '');
+    const [parentId, setParentId] = useState(folder?.parentId ?? initialParent ?? '');
     const [color, setColor] = useState(folder?.color ?? FOLDER_COLORS[0]!);
     const [error, setError] = useState(''); const [busy, setBusy] = useState(false);
     const blocked = folder ? descendantIds(folders, folder.id) : new Set<string>();
@@ -830,14 +927,14 @@ function SnippetModal({ snippet, onClose, onSave }: {
 /* Host card                                                                  */
 /* -------------------------------------------------------------------------- */
 
-function HostCard({ host, folder, contactName, ticketLabel, busy, onConnect, onOsLaunch, onCopy, onProbe, onPin, onEdit, onDelete, onDownloadVnc }: {
-    host: Host; folder: Folder | null; contactName: string | null; ticketLabel: string | null; busy: boolean;
+function HostCard({ host, selected, folder, contactName, ticketLabel, busy, onConnect, onOsLaunch, onCopy, onProbe, onPin, onEdit, onDelete, onDownloadVnc }: {
+    host: Host; selected?: boolean; folder: Folder | null; contactName: string | null; ticketLabel: string | null; busy: boolean;
     onConnect: () => void; onOsLaunch: () => void; onCopy: () => void; onProbe: () => void; onPin: () => void; onEdit: () => void; onDelete: () => void; onDownloadVnc: () => void;
 }) {
     const status = statusOf(host);
     const tip = `${status.label}${host.lastBanner ? `\nBanner: ${host.lastBanner}` : ''}\nChecked: ${ago(host.lastCheckedAt)}`;
     return (
-        <article className="rmt-card" aria-label={host.name}>
+        <article className={`rmt-card${selected ? ' rmt-selected' : ''}`} id={`rmt-card-${host.id}`} aria-label={host.name}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                 <span title={tip} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, cursor: 'help' }}><StatusDot host={host} /><span className="rmt-tone" style={{ ...tone(status.color), fontSize: 12, fontWeight: 600 }}>{status.label}</span></span>
                 <span style={{ flex: 1 }} />
@@ -1333,11 +1430,21 @@ const splitInput = (data: string, max = 4000): string[] => {
 const deleteRemote = (sid: string) => {
     try { void fetch(`${SSH_API}/${encodeURIComponent(sid)}`, { method: 'DELETE', credentials: 'same-origin', keepalive: true }).catch(() => undefined); } catch { /* best effort */ }
 };
+/** Terminal and File Manager tabs can share one remote session id: DELETE it only when the last claimant lets go. */
+const sidClaims = new Map<string, Set<string>>();
+const claimSid = (sid: string, key: string) => { const set = sidClaims.get(sid) ?? new Set<string>(); set.add(key); sidClaims.set(sid, set); };
+const unclaimSid = (sid: string, key: string) => {
+    const set = sidClaims.get(sid);
+    if (set) { set.delete(key); if (set.size > 0) return; sidClaims.delete(sid); }
+    deleteRemote(sid);
+};
 const cleanLine = (t: string) => t.replace(/[\x00-\x1f\x7f]/g, ' ').slice(0, 200);
 
 class TermSession {
     readonly key: string;
     readonly term: Term;
+    /** File Manager state that survives view switches. */
+    fmPath = ''; fmHome = '';
     status: TermStatus = 'connecting';
     message = ''; fallback = false; auth: SshAuthHint | null = null;
     hostKey: HostKeyPrompt | null = null; notice = '';
@@ -1353,8 +1460,8 @@ class TermSession {
     private chain: Promise<void> = Promise.resolve();
     private gen = 0;
 
-    constructor(readonly host: Host, readonly notify: () => void) {
-        this.key = `ssh-${++sessionSeq}`;
+    constructor(readonly host: Host, readonly notify: () => void, readonly mode: 'ssh' | 'sftp' = 'ssh') {
+        this.key = `${mode}-${++sessionSeq}`;
         this.term = new Term(lastCols, lastRows);
         const user = effectiveUser(host);
         this.target = `${user ? `${user}@` : ''}${bare(host.hostname)}:${host.port}`;
@@ -1368,6 +1475,7 @@ class TermSession {
         if (this.raf || !this.handle) return;
         this.raf = requestAnimationFrame(() => { this.raf = 0; this.handle?.paint(); });
     }
+    private drop() { const sid = this.sessionId; this.sessionId = null; if (sid) unclaimSid(sid, this.key); }
     private stopStream() { if (this.es) { this.es.close(); this.es = null; } }
     private clearTimers() {
         window.clearTimeout(this.flushTimer); window.clearTimeout(this.resizeTimer); this.flushTimer = 0; this.resizeTimer = 0; this.queue = '';
@@ -1375,8 +1483,17 @@ class TermSession {
     private release() {
         this.stopStream(); this.clearTimers();
         const sid = this.sessionId; this.sessionId = null;
-        if (sid) deleteRemote(sid);
+        if (sid) unclaimSid(sid, this.key);
     }
+    /** Shares an already-connected session (e.g. a live Terminal tab's) without re-authenticating. */
+    adopt(sid: string, target: string) {
+        this.release(); this.gen++;
+        this.sessionId = sid; claimSid(sid, this.key);
+        this.target = target; this.status = 'connected'; this.message = ''; this.auth = null; this.hostKey = null; this.pending = null; this.fallback = false;
+        this.notify();
+    }
+    /** The server no longer knows this session (expired / closed). */
+    expire() { if (this.sessionId) this.gone(false); }
     private fail(message: string, fallback = false) {
         this.status = 'error'; this.message = message; this.fallback = fallback; this.auth = null; this.hostKey = null; this.pending = null;
         this.notify(); this.schedulePaint();
@@ -1398,7 +1515,7 @@ class TermSession {
         this.term.reset(); this.title = ''; this.scrollOff = 0;
         this.decoder = new TextDecoder('utf-8', { fatal: false });
         this.notify(); this.schedulePaint();
-        const payload: Record<string, unknown> = { hostId: this.host.id, cols: this.term.cols, rows: this.term.rows };
+        const payload: Record<string, unknown> = this.mode === 'sftp' ? { hostId: this.host.id, mode: 'sftp' } : { hostId: this.host.id, cols: this.term.cols, rows: this.term.rows };
         const username = creds.username || this.typedUser;
         if (username) payload.username = username;
         if (creds.password) payload.password = creds.password;
@@ -1420,11 +1537,11 @@ class TermSession {
         const authType = data.authType === 'key' ? 'key' : data.authType === 'password' ? 'password' : null;
         if (res.ok) {
             if (typeof data.sessionId !== 'string') { this.fail('The server returned an invalid terminal session.'); return; }
-            this.sessionId = data.sessionId;
+            this.sessionId = data.sessionId; claimSid(data.sessionId, this.key);
             if (typeof data.username === 'string' && typeof data.hostname === 'string') this.target = `${data.username}@${bare(data.hostname)}:${typeof data.port === 'number' ? data.port : this.host.port}`;
             this.sentCols = typeof data.cols === 'number' ? data.cols : this.term.cols;
             this.sentRows = typeof data.rows === 'number' ? data.rows : this.term.rows;
-            this.open(data.sessionId, gen);
+            if (this.mode === 'sftp') { this.status = 'connected'; this.schedulePaint(); } else this.open(data.sessionId, gen);
             this.notify();
         } else if (res.status === 422 && (code === 'auth_required' || code === 'passphrase_required')) {
             this.auth = { kind: code, authType, hasStoredKey: data.hasStoredKey === true }; this.status = 'auth'; this.notify();
@@ -1449,7 +1566,7 @@ class TermSession {
         } else if (res.status === 403) {
             this.fail('Technician or Administrator permission is required to open an SSH terminal.');
         } else if (res.status === 429) {
-            this.fail('Too many active terminal sessions. Close an open tab and try again.');
+            this.fail('Too many active sessions. Close an open tab and try again.');
         } else if (res.status === 404) {
             if (code === 'unknown_host' || code === 'host_not_found') this.fail('This host no longer exists. Refresh the inventory and try again.');
             else this.fail('The in-browser SSH terminal is not available on this server yet. You can still connect with your own SSH client.', true);
@@ -1490,7 +1607,7 @@ class TermSession {
             let d: { code?: unknown; signal?: unknown; reason?: unknown } = {};
             try { d = JSON.parse((ev as MessageEvent<string>).data) as typeof d; } catch { /* ignore */ }
             const reason = typeof d.reason === 'string' && d.reason ? d.reason : typeof d.code === 'number' ? `exit code ${d.code}` : typeof d.signal === 'string' && d.signal ? `signal ${d.signal}` : 'session closed';
-            this.stopStream(); this.clearTimers(); this.sessionId = null;
+            this.stopStream(); this.clearTimers(); this.drop();
             this.status = 'exited'; this.message = cleanLine(reason);
             this.note(`Session ended: ${reason}`); this.notify();
         });
@@ -1519,7 +1636,7 @@ class TermSession {
         if (this.raf) { cancelAnimationFrame(this.raf); this.raf = 0; }
     }
     private gone(closed = false) {
-        this.stopStream(); this.clearTimers(); this.sessionId = null;
+        this.stopStream(); this.clearTimers(); this.drop();
         this.status = 'exited'; this.message = closed ? 'The session was closed.' : 'The session is no longer available.';
         this.note(closed ? 'Session closed' : 'Session is no longer available'); this.notify();
     }
@@ -1821,20 +1938,64 @@ function SnippetRunModal({ snippet, onClose, onSend }: { snippet: Snippet; onClo
 const STATUS_COLOR: Record<TermStatus, string> = { connecting: '#f59e0b', auth: '#f59e0b', connected: '#22c55e', exited: '#94a3b8', error: '#ef4444' };
 const STATUS_LABEL: Record<TermStatus, string> = { connecting: 'Connecting', auth: 'Sign-in needed', connected: 'Connected', exited: 'Ended', error: 'Error' };
 
-function TerminalWorkspace({ sessions, activeKey, hosts, snippets, onSelect, onClose, onReconnect, onNewSession, onQuick, onOpenHost, onOsLaunch, onCopyCli }: {
-    sessions: TermSession[]; activeKey: string | null; hosts: Host[]; snippets: Snippet[];
-    onSelect: (key: string) => void; onClose: (key: string) => void; onReconnect: (s: TermSession, creds?: SshCreds) => void;
-    onNewSession: () => void; onQuick: () => void; onOpenHost: (host: Host) => void; onOsLaunch: (host: Host) => void; onCopyCli: (host: Host) => void;
+type ReconnectFn = (s: TermSession, creds?: SshCreds) => void;
+
+/** Auth + TOFU host-key prompts shared by Terminal and File Manager tabs. */
+function SessionModals({ s, onReconnect }: { s: TermSession; onReconnect: ReconnectFn }) {
+    return (
+        <>
+            {s.status === 'auth' && s.hostKey ? (
+                <HostKeyModal key={`${s.key}-${s.hostKey.kind}-${s.hostKey.fingerprint}`} s={s} onCancel={() => s.cancelAuth()} onTrust={() => s.trustHostKey()} />
+            ) : null}
+            {s.status === 'auth' && s.auth ? (
+                <SshAuthModal key={`${s.key}-${s.auth.kind}-${s.message}`} s={s} onCancel={() => s.cancelAuth()} onSubmit={creds => onReconnect(s, creds)} />
+            ) : null}
+        </>
+    );
+}
+
+function WorkspaceWelcome({ hosts, onQuick, onBrowse, onOpenHost, onOpenFiles }: {
+    hosts: Host[]; onQuick: () => void; onBrowse: () => void; onOpenHost: (host: Host) => void; onOpenFiles: (host: Host) => void;
 }) {
-    const active = sessions.find(x => x.key === activeKey) ?? sessions[0] ?? null;
+    const recent = useMemo(() => hosts.filter(h => h.protocol === 'ssh')
+        .sort((a, b) => Number(b.pinned) - Number(a.pinned) || (Date.parse(b.lastConnectedAt ?? '') || 0) - (Date.parse(a.lastConnectedAt ?? '') || 0)).slice(0, 8), [hosts]);
+    return (
+        <div className="app-panel rmt-welcome">
+            <span className="rmt-pre rmt-mono" style={{ color: '#99f6e4', fontSize: 18, lineHeight: 1 }} aria-hidden="true">&gt;_</span>
+            <h2 style={{ margin: 0, fontSize: 19 }}>Start an SSH or SFTP session</h2>
+            <p className="rmt-muted">Pick a host in the sidebar: <span className="rmt-mono">&gt;_</span> opens a terminal, <span aria-hidden="true">📁</span> opens the file manager. Sessions stay open while you switch views.</p>
+            <div className="rmt-pills">
+                <button type="button" className="app-primary-button" onClick={onQuick}>+ Quick Connect</button>
+                <button type="button" className="app-secondary-button" onClick={onBrowse}>All Hosts</button>
+            </div>
+            {recent.length > 0 ? (
+                <>
+                    <p className="rmt-h" style={{ marginTop: 12 }}>Saved SSH hosts</p>
+                    <div className="rmt-pills">
+                        {recent.map(h => (
+                            <span key={h.id} className="rmt-pill rmt-launch" style={{ display: 'inline-flex', gap: 6, alignItems: 'center' }}>
+                                <button type="button" style={{ background: 'transparent', border: 0, color: 'inherit', padding: 0 }} title={h.hostname} onClick={() => onOpenHost(h)}>{h.pinned ? '★ ' : '>_ '}{h.name}</button>
+                                <button type="button" className="rmt-icon" aria-label={`Files on ${h.name}`} title="Files" onClick={() => onOpenFiles(h)}>📁</button>
+                            </span>
+                        ))}
+                    </div>
+                </>
+            ) : null}
+        </div>
+    );
+}
+
+function TerminalWorkspace({ s, snippets, onReconnect, onFiles, onDuplicate, onOsLaunch, onCopyCli }: {
+    s: TermSession; snippets: Snippet[]; onReconnect: ReconnectFn; onFiles: (s: TermSession) => void;
+    onDuplicate: (host: Host) => void; onOsLaunch: (host: Host) => void; onCopyCli: (host: Host) => void;
+}) {
+    const active = s;
     const boxRef = useRef<HTMLDivElement>(null);
     const [fs, setFs] = useState(false);
     const [expanded, setExpanded] = useState(false);
     const [runSnippet, setRunSnippet] = useState<Snippet | null>(null);
     const [notice, setNotice] = useState('');
     const sshSnippets = useMemo(() => snippets.filter(sn => sn.protocols.length === 0 || sn.protocols.includes('ssh')), [snippets]);
-    const recent = useMemo(() => hosts.filter(h => h.protocol === 'ssh')
-        .sort((a, b) => Number(b.pinned) - Number(a.pinned) || (Date.parse(b.lastConnectedAt ?? '') || 0) - (Date.parse(a.lastConnectedAt ?? '') || 0)).slice(0, 8), [hosts]);
 
     useEffect(() => {
         const on = () => setFs(document.fullscreenElement !== null && document.fullscreenElement === boxRef.current);
@@ -1845,7 +2006,7 @@ function TerminalWorkspace({ sessions, activeKey, hosts, snippets, onSelect, onC
 
     useEffect(() => {
         const box = boxRef.current;
-        if (!box || !active) return;
+        if (!box) return undefined;
         const fit = () => {
             const top = Math.max(0, box.getBoundingClientRect().top);
             box.style.setProperty('--term-top', `${Math.ceil(top) + 24}px`);
@@ -1854,36 +2015,8 @@ function TerminalWorkspace({ sessions, activeKey, hosts, snippets, onSelect, onC
         observer.observe(box.closest('.rmt') ?? box);
         window.addEventListener('resize', fit);
         fit();
-        const selected = box.querySelector<HTMLElement>('.rmt-stab[aria-selected=true]');
-        if (selected?.parentElement) {
-            const strip = selected.parentElement;
-            const delta = selected.getBoundingClientRect().left - strip.getBoundingClientRect().left;
-            strip.scrollLeft += Math.min(0, delta - 4) + Math.max(0, delta + selected.offsetWidth + 4 - strip.clientWidth);
-        }
         return () => { observer.disconnect(); window.removeEventListener('resize', fit); };
     }, [active, expanded, fs]);
-
-    if (!active) {
-        return (
-            <div className="app-panel rmt-welcome">
-                <span className="rmt-pre rmt-mono" style={{ color: '#99f6e4', fontSize: 18, lineHeight: 1 }} aria-hidden="true">&gt;_</span>
-                <h2 style={{ margin: 0, fontSize: 19 }}>Start an SSH session</h2>
-                <p className="rmt-muted">Connect from your browser. Sessions stay open while you switch between Remote tabs.</p>
-                <div className="rmt-pills">
-                    <button type="button" className="app-primary-button" onClick={onQuick}>+ Quick Connect</button>
-                    <button type="button" className="app-secondary-button" onClick={onNewSession}>Browse hosts</button>
-                </div>
-                {recent.length > 0 ? (
-                    <>
-                        <p className="rmt-h" style={{ marginTop: 12 }}>Saved SSH hosts</p>
-                        <div className="rmt-pills">
-                            {recent.map(h => <button key={h.id} type="button" className="rmt-pill rmt-launch" title={h.hostname} onClick={() => onOpenHost(h)}>{h.pinned ? '★ ' : '› '}{h.name}</button>)}
-                        </div>
-                    </>
-                ) : null}
-            </div>
-        );
-    }
 
     const toggleFs = () => {
         const box = boxRef.current;
@@ -1904,22 +2037,6 @@ function TerminalWorkspace({ sessions, activeKey, hosts, snippets, onSelect, onC
 
     return (
         <div ref={boxRef} className={`rmt-termbox${expanded ? ' rmt-termbox-exp' : ''}`}>
-            <div className="rmt-sess" role="tablist" aria-label="Terminal sessions">
-                {sessions.map(x => (
-                    <div key={x.key} className="rmt-stab" role="tab" aria-selected={x.key === active.key}>
-                        <button type="button" className="rmt-stab-main" onClick={() => onSelect(x.key)} title={`${x.target} · ${STATUS_LABEL[x.status]}${x.title ? ` · ${x.title}` : ''}`}>
-                            <span className={`rmt-dot${x.status === 'connecting' || x.status === 'auth' ? ' rmt-pulse' : ''}`} style={{ background: STATUS_COLOR[x.status] }} />
-                            <span className="rmt-stab-name">{x.host.name}</span>
-                            {x.title ? <span className="rmt-stab-sub rmt-truncate">{x.title}</span> : null}
-                        </button>
-                        {x.status === 'exited' || x.status === 'error' ? <button type="button" className="rmt-icon" aria-label={`Reconnect ${x.host.name}`} title="Reconnect" onClick={() => onReconnect(x)}>↻</button> : null}
-                        <button type="button" className="rmt-icon" aria-label={`Close ${x.host.name}`} title="Close tab" onClick={() => onClose(x.key)}>×</button>
-                    </div>
-                ))}
-                <button type="button" className="rmt-pill" onClick={onNewSession}>+ New</button>
-                <button type="button" className="rmt-pill" onClick={onQuick}>+ Quick Connect</button>
-            </div>
-
             <div className="rmt-ttool">
                 <div className="rmt-toolgroup">
                     <span className="rmt-mono rmt-truncate" style={{ maxWidth: 'min(100%,320px)', fontWeight: 600 }} title={active.target}>{active.target}</span>
@@ -1927,6 +2044,7 @@ function TerminalWorkspace({ sessions, activeKey, hosts, snippets, onSelect, onC
                     <span className="rmt-muted rmt-mono" title="Terminal size">{active.term.cols} × {active.term.rows}</span>
                 </div>
                 <div className="rmt-toolgroup">
+                    <button type="button" className="app-secondary-button" title="Open the SFTP file manager (reuses this connection when it is live)" onClick={() => onFiles(active)}><span aria-hidden="true">📁</span> Files</button>
                     <select className="app-input" aria-label="Send snippet" value="" disabled={!active.live || sshSnippets.length === 0}
                         onChange={e => {
                             const sn = sshSnippets.find(x => x.id === e.target.value);
@@ -1937,6 +2055,7 @@ function TerminalWorkspace({ sessions, activeKey, hosts, snippets, onSelect, onC
                         {sshSnippets.map(sn => <option key={sn.id} value={sn.id}>{sn.category} · {sn.name}{sn.variables.length ? ' …' : ''}</option>)}
                     </select>
                     <button type="button" className="app-secondary-button" onClick={() => onReconnect(active)} disabled={active.status === 'connecting'}>Reconnect</button>
+                    <button type="button" className="app-secondary-button" title="Open another terminal session to this host" onClick={() => onDuplicate(active.host)}>Duplicate</button>
                     <button type="button" className="app-secondary-button" onClick={() => { active.clear(); active.handle?.focus(); }}>Clear</button>
                     <button type="button" className="app-secondary-button" onClick={() => void doCopy()} title="Copy selection (or the whole buffer). Ctrl+Shift+C">Copy</button>
                     <button type="button" className="app-secondary-button" onClick={() => void doPaste()} disabled={!active.live} title="Paste. Ctrl+Shift+V">Paste</button>
@@ -1948,14 +2067,674 @@ function TerminalWorkspace({ sessions, activeKey, hosts, snippets, onSelect, onC
 
             <TermView key={active.key} s={active} onOs={() => onOsLaunch(active.host)} onCopyCli={() => onCopyCli(active.host)} onReconnect={() => onReconnect(active)} />
 
-            {active.status === 'auth' && active.hostKey ? (
-                <HostKeyModal key={`${active.key}-${active.hostKey.kind}-${active.hostKey.fingerprint}`} s={active} onCancel={() => active.cancelAuth()} onTrust={() => active.trustHostKey()} />
-            ) : null}
-            {active.status === 'auth' && active.auth ? (
-                <SshAuthModal key={`${active.key}-${active.auth.kind}-${active.message}`} s={active} onCancel={() => active.cancelAuth()} onSubmit={creds => onReconnect(active, creds)} />
-            ) : null}
             {runSnippet ? <SnippetRunModal snippet={runSnippet} onClose={() => setRunSnippet(null)} onSend={(text, enter) => { setRunSnippet(null); sendText(text, enter); }} /> : null}
         </div>
+    );
+}
+
+/* -------------------------------------------------------------------------- */
+/* In-browser SFTP file manager                                               */
+/* -------------------------------------------------------------------------- */
+
+type FsEntry = { name: string; path: string; kind: 'dir' | 'file' | 'symlink' | 'other'; size: number; mtime?: number | string | null; mode?: number; permissions?: string };
+type FsList = { path: string; parentPath: string | null; entries: FsEntry[]; truncated?: boolean };
+type FmDialog = { kind: 'mkdir' } | { kind: 'rename'; entry: FsEntry } | { kind: 'delete'; entry: FsEntry };
+
+const EDIT_MAX = 512 * 1024;
+const UPLOAD_MAX = 25 * 1024 * 1024;
+
+class SftpError extends Error {
+    constructor(readonly status: number, readonly code: string) { super(code); }
+}
+const SFTP_ERROR: Record<string, string> = {
+    not_found: 'That path was not found on the server.', no_such_file: 'That path was not found on the server.',
+    permission_denied: 'Permission denied on the remote server.', file_too_large: 'That file is too large for this operation.',
+    payload_too_large: 'That file is larger than the 25 MB upload limit.', not_text: 'That file does not look like text and cannot be edited here.',
+    already_exists: 'An item with that name already exists.', not_a_directory: 'That path is not a folder.', is_a_directory: 'That path is a folder.',
+    directory_not_empty: 'The folder is not empty.', invalid_path: 'That path is not valid.',
+};
+const isGone = (e: unknown) => e instanceof SftpError && (e.status === 410 || /^session/.test(e.code));
+const describeFs = (e: unknown): string => {
+    if (!(e instanceof SftpError)) return 'Could not reach the server. Check your connection and try again.';
+    if (e.status === 404 && (e.code === 'unavailable' || e.code === '')) return 'The SFTP file manager is not available on this server yet.';
+    if (e.status === 403 && e.code === 'forbidden') return 'Technician or Administrator permission is required for file transfers.';
+    return SFTP_ERROR[e.code] ?? ERROR_TEXT[e.code] ?? `Operation failed (${e.code || `HTTP ${e.status}`}).`;
+};
+
+const sftpCall = async (sid: string, op: string, query: Record<string, string>, init?: RequestInit): Promise<Response> => {
+    const qs = new URLSearchParams(query).toString();
+    const res = await fetch(`${SSH_API}/${encodeURIComponent(sid)}/sftp/${op}${qs ? `?${qs}` : ''}`, {
+        credentials: 'same-origin', cache: 'no-store', ...init, headers: { accept: 'application/json', ...init?.headers },
+    });
+    if (!res.ok) {
+        const body = await res.json().catch(() => null) as { error?: unknown } | null;
+        throw new SftpError(res.status, typeof body?.error === 'string' ? body.error : '');
+    }
+    return res;
+};
+const sftpPost = (sid: string, op: string, body: unknown) =>
+    sftpCall(sid, op, {}, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+
+const fmtSize = (n: number): string => {
+    if (!Number.isFinite(n) || n < 0) return '—';
+    if (n < 1024) return `${n} B`;
+    if (n < 1024 * 1024) return `${(n / 1024).toFixed(n < 10240 ? 1 : 0)} KB`;
+    if (n < 1024 * 1024 * 1024) return `${(n / 1048576).toFixed(n < 10485760 ? 1 : 0)} MB`;
+    return `${(n / 1073741824).toFixed(1)} GB`;
+};
+const fmtTime = (m: number | string | null | undefined): string => {
+    if (m === null || m === undefined || m === '') return '—';
+    const ms = typeof m === 'number' ? (m < 1e11 ? m * 1000 : m) : Date.parse(m);
+    return Number.isFinite(ms) ? new Date(ms).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : '—';
+};
+const permsOf = (e: FsEntry): string => {
+    if (typeof e.permissions === 'string' && e.permissions) return e.permissions;
+    if (typeof e.mode === 'number') { const m = e.mode & 0o777; return [...'rwxrwxrwx'].map((c, i) => (m & (1 << (8 - i)) ? c : '-')).join(''); }
+    return '—';
+};
+const joinPath = (dir: string, name: string) => `${dir.replace(/\/+$/, '')}/${name}`;
+const parentOf = (path: string) => { const i = path.replace(/\/+$/, '').lastIndexOf('/'); return i <= 0 ? '/' : path.slice(0, i); };
+const crumbsOf = (path: string) => {
+    const out = [{ label: '/', path: '/' }];
+    let acc = '';
+    for (const part of path.split('/').filter(Boolean)) { acc += `/${part}`; out.push({ label: part, path: acc }); }
+    return out;
+};
+const ENTRY_ICON: Record<FsEntry['kind'], string> = { dir: '📁', file: '📄', symlink: '🔗', other: '▫️' };
+
+function NamePrompt({ title, label, initial, confirm, onSubmit, onClose }: {
+    title: string; label: string; initial: string; confirm: string; onSubmit: (name: string) => Promise<void>; onClose: () => void;
+}) {
+    const [value, setValue] = useState(initial);
+    const [error, setError] = useState(''); const [busy, setBusy] = useState(false);
+    const name = value.trim();
+    const valid = name !== '' && name !== '.' && name !== '..' && !name.includes('/');
+    const submit = async (event: FormEvent) => {
+        event.preventDefault();
+        if (!valid || busy) return;
+        setBusy(true); setError('');
+        try { await onSubmit(name); } catch (e) { setError(describeFs(e)); setBusy(false); }
+    };
+    return (
+        <Modal title={title} onClose={onClose} width={420}>
+            <form onSubmit={submit} style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                {error ? <Note kind="error">{error}</Note> : null}
+                <Field label={label}>
+                    <input className="app-input rmt-mono" value={value} maxLength={255} spellCheck={false} autoComplete="off" onFocus={e => e.currentTarget.select()} onChange={e => setValue(e.target.value)} />
+                </Field>
+                {value && !valid ? <span className="rmt-muted" style={{ fontSize: 12 }}>Names cannot be empty, “.”, “..”, or contain “/”.</span> : null}
+                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+                    <button type="button" className="app-secondary-button" onClick={onClose}>Cancel</button>
+                    <button type="submit" className="app-primary-button" disabled={!valid || busy}>{busy ? 'Working…' : confirm}</button>
+                </div>
+            </form>
+        </Modal>
+    );
+}
+
+function EditorModal({ file, onSave, onClose }: {
+    file: { path: string; name: string; content: string }; onSave: (content: string) => Promise<void>; onClose: () => void;
+}) {
+    const [content, setContent] = useState(file.content);
+    const [saved, setSaved] = useState(file.content);
+    const [error, setError] = useState(''); const [busy, setBusy] = useState(false); const [confirmClose, setConfirmClose] = useState(false);
+    const dirty = content !== saved;
+    const bytes = new TextEncoder().encode(content).length;
+    const save = async () => {
+        if (busy) return;
+        setBusy(true); setError('');
+        try { await onSave(content); setSaved(content); setConfirmClose(false); } catch (e) { setError(describeFs(e)); } finally { setBusy(false); }
+    };
+    const requestClose = () => { if (dirty && !confirmClose) { setConfirmClose(true); return; } onClose(); };
+    return (
+        <Modal title={`Edit ${file.name}`} onClose={requestClose} width={920}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}
+                onKeyDown={e => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); void save(); } }}>
+                <div className="rmt-between">
+                    <span className="rmt-mono rmt-muted rmt-truncate" style={{ flex: '1 1 200px' }} title={file.path}>{file.path}</span>
+                    <span className="rmt-mono rmt-muted">{fmtSize(bytes)} · {bytes} bytes</span>
+                    <span className="rmt-edit-state" data-dirty={dirty} role="status">{dirty ? '● Unsaved changes' : 'Saved'}</span>
+                </div>
+                {error ? <Note kind="error">{error}</Note> : null}
+                {confirmClose && dirty ? (
+                    <Note kind="error">
+                        <div className="rmt-between">
+                            <span>Discard your unsaved changes?</span>
+                            <span style={{ display: 'flex', gap: 6 }}>
+                                <button type="button" className="app-secondary-button" onClick={() => setConfirmClose(false)}>Keep editing</button>
+                                <button type="button" className="app-secondary-button rmt-danger" onClick={onClose}>Discard</button>
+                            </span>
+                        </div>
+                    </Note>
+                ) : null}
+                <textarea className="app-input rmt-mono rmt-editor" aria-label={`Contents of ${file.name}`} value={content} spellCheck={false} wrap="off"
+                    onChange={e => setContent(e.target.value)} />
+                <div className="rmt-between rmt-editor-foot">
+                    <span className="rmt-muted" style={{ fontSize: 12 }}>Ctrl / ⌘ + S to save</span>
+                    <div style={{ display: 'flex', gap: 8 }}>
+                        <button type="button" className="app-secondary-button" onClick={requestClose}>Close</button>
+                        <button type="button" className="app-primary-button" disabled={busy || !dirty} onClick={() => void save()}>{busy ? 'Saving…' : 'Save'}</button>
+                    </div>
+                </div>
+            </div>
+        </Modal>
+    );
+}
+
+function FileManagerView({ s, onTerminal, onReconnect }: { s: TermSession; onTerminal: (host: Host) => void; onReconnect: ReconnectFn }) {
+    const sid = s.sessionId;
+    const ready = s.status === 'connected' && sid !== null;
+    const [data, setData] = useState<FsList | null>(null);
+    const [loading, setLoading] = useState(false);
+    const [error, setError] = useState(''); const [notice, setNotice] = useState('');
+    const [filter, setFilter] = useState('');
+    const [pathText, setPathText] = useState<string | null>(null);
+    const [dialog, setDialog] = useState<FmDialog | null>(null);
+    const [editor, setEditor] = useState<{ path: string; name: string; content: string } | null>(null);
+    const [dragging, setDragging] = useState(false);
+    const [busy, setBusy] = useState('');
+    const fileRef = useRef<HTMLInputElement>(null);
+    const reqRef = useRef(0);
+
+    const guard = useCallback(async <T,>(work: () => Promise<T>): Promise<T> => {
+        try { return await work(); } catch (e) { if (isGone(e)) s.expire(); throw e; }
+    }, [s]);
+    const fail = useCallback((e: unknown) => { if (isGone(e)) { s.expire(); return; } setError(describeFs(e)); }, [s]);
+
+    const load = useCallback(async (path?: string) => {
+        if (!sid) return;
+        const id = ++reqRef.current;
+        setLoading(true); setError('');
+        try {
+            const res = await sftpCall(sid, 'list', path ? { path } : {});
+            const list = await res.json() as FsList;
+            if (id !== reqRef.current) return;
+            setData({ ...list, entries: Array.isArray(list.entries) ? list.entries : [] });
+            s.fmPath = list.path;
+            if (!path && !s.fmHome) s.fmHome = list.path;
+            setFilter(''); setPathText(null);
+        } catch (e) { if (id === reqRef.current) fail(e); } finally { if (id === reqRef.current) setLoading(false); }
+    }, [sid, s, fail]);
+
+    useEffect(() => {
+        if (ready) void load(s.fmPath || undefined); else { reqRef.current++; setData(null); }
+    }, [ready, sid, load, s]);
+    useEffect(() => { if (!notice) return undefined; const t = setTimeout(() => setNotice(''), 3500); return () => clearTimeout(t); }, [notice]);
+
+    const entries = useMemo(() => {
+        const needle = filter.trim().toLowerCase();
+        return [...(data?.entries ?? [])]
+            .filter(e => !needle || e.name.toLowerCase().includes(needle))
+            .sort((a, b) => Number(b.kind === 'dir') - Number(a.kind === 'dir') || a.name.localeCompare(b.name));
+    }, [data, filter]);
+
+    const cwd = data?.path ?? '';
+    const crumbsRef = useRef<HTMLElement>(null);
+    const editingPath = pathText !== null;
+    useLayoutEffect(() => {
+        const nav = crumbsRef.current;
+        if (nav) nav.scrollLeft = nav.scrollWidth;
+    }, [cwd, editingPath]);
+    const refresh = () => void load(cwd || undefined);
+
+    const upload = async (files: File[]) => {
+        if (!sid || !data || files.length === 0) return;
+        setBusy('upload'); setError('');
+        let done = 0;
+        for (const file of files) {
+            if (file.size > UPLOAD_MAX) { setError(`${file.name} is larger than the 25 MB upload limit.`); continue; }
+            try {
+                setNotice(`Uploading ${file.name}…`);
+                await sftpCall(sid, 'upload', { path: joinPath(data.path, file.name) }, { method: 'POST', headers: { 'content-type': 'application/octet-stream' }, body: file });
+                done++;
+            } catch (e) { fail(e); break; }
+        }
+        setBusy('');
+        if (done > 0) { setNotice(`Uploaded ${done} file${done === 1 ? '' : 's'}.`); await load(data.path); }
+    };
+    const downloadEntry = async (entry: FsEntry) => {
+        if (!sid) return;
+        setBusy(`dl:${entry.path}`);
+        try {
+            const res = await sftpCall(sid, 'download', { path: entry.path }, { headers: { accept: '*/*' } });
+            saveBlob(await res.blob(), entry.name);
+            setNotice(`Downloaded ${entry.name}.`);
+        } catch (e) { fail(e); } finally { setBusy(''); }
+    };
+    const openEditor = async (entry: FsEntry) => {
+        if (!sid) return;
+        if (entry.size > EDIT_MAX) { setNotice(`${entry.name} is larger than 512 KiB — use Download instead.`); return; }
+        setBusy(`ed:${entry.path}`);
+        try {
+            const res = await sftpCall(sid, 'download', { path: entry.path, inline: '1' });
+            const r = await res.json() as { path?: string; name?: string; content?: unknown };
+            if (typeof r.content !== 'string') throw new SftpError(415, 'not_text');
+            setEditor({ path: r.path || entry.path, name: r.name || entry.name, content: r.content });
+        } catch (e) { fail(e); } finally { setBusy(''); }
+    };
+    const clickEntry = (entry: FsEntry) => {
+        if (entry.kind === 'dir' || entry.kind === 'symlink') void load(entry.path);
+        else if (entry.kind === 'file') void openEditor(entry);
+    };
+
+    const onDrop = (event: DragEvent<HTMLDivElement>) => {
+        event.preventDefault(); setDragging(false);
+        if (!ready || busy === 'upload') return;
+        void upload([...event.dataTransfer.files]);
+    };
+
+    const sessionMsg = s.status === 'connecting' ? `Connecting to ${s.target}…`
+        : s.status === 'auth' ? (s.hostKey ? 'Waiting for host key confirmation…' : 'Waiting for sign-in…') : '';
+    const ended = s.status === 'exited' || s.status === 'error';
+    const canEdit = (e: FsEntry) => e.kind === 'file' && e.size <= EDIT_MAX;
+
+    return (
+        <div className="rmt-fm">
+            <div className="rmt-ttool">
+                <div className="rmt-toolgroup">
+                    <span className="rmt-mono rmt-truncate" style={{ maxWidth: 'min(100%,320px)', fontWeight: 600 }} title={s.target}><span aria-hidden="true">📁 </span>{s.target}</span>
+                    <span className="rmt-badge rmt-tone" style={tone(STATUS_COLOR[s.status])}>{STATUS_LABEL[s.status]}</span>
+                </div>
+                <div className="rmt-toolgroup">
+                    <button type="button" className="app-secondary-button" disabled={!ready || !data?.parentPath || cwd === '/'} title="Parent folder" onClick={() => data?.parentPath && void load(data.parentPath)}>↑ Up (..)</button>
+                    <button type="button" className="app-secondary-button" disabled={!ready} title="Home folder" onClick={() => void load(s.fmHome || '~')}>~ Home</button>
+                    <button type="button" className="app-secondary-button" disabled={!ready || loading} onClick={refresh}>↻ Refresh</button>
+                    <button type="button" className="app-secondary-button" disabled={!ready || !data} onClick={() => setDialog({ kind: 'mkdir' })}>+ New Folder</button>
+                    <button type="button" className="app-secondary-button" disabled={!ready || !data || busy === 'upload'} onClick={() => fileRef.current?.click()}>{busy === 'upload' ? 'Uploading…' : '⬆ Upload File'}</button>
+                    <input ref={fileRef} type="file" multiple hidden onChange={e => { const list = [...(e.target.files ?? [])]; e.target.value = ''; void upload(list); }} />
+                    {s.host.protocol === 'ssh' ? <button type="button" className="app-secondary-button" onClick={() => onTerminal(s.host)}><span className="rmt-mono" aria-hidden="true">&gt;_</span> Terminal</button> : null}
+                </div>
+            </div>
+
+            <div className="rmt-fm-path">
+                {pathText === null ? (
+                    <nav ref={crumbsRef} className="rmt-crumbs" aria-label="Path">
+                        {cwd ? crumbsOf(cwd).map((c, i) => (
+                            <span key={c.path} style={{ display: 'inline-flex', alignItems: 'center' }}>
+                                {i > 1 ? <span className="rmt-muted" aria-hidden="true">/</span> : null}
+                                <button type="button" className="rmt-mono" title={c.path} onClick={() => void load(c.path)} aria-current={c.path === cwd ? 'page' : undefined}>{c.label}</button>
+                            </span>
+                        )) : <span className="rmt-muted rmt-mono" style={{ fontSize: 12 }}>{ready ? 'Loading…' : 'Not connected'}</span>}
+                    </nav>
+                ) : (
+                    <form className="rmt-path-edit" onSubmit={e => {
+                        e.preventDefault();
+                        const path = pathText.trim();
+                        if (path) void load(path); else setPathText(null);
+                    }}>
+                        <input className="app-input rmt-mono" aria-label="Path" spellCheck={false} autoFocus value={pathText}
+                            onChange={e => setPathText(e.target.value)} onFocus={e => e.currentTarget.select()}
+                            onKeyDown={e => { if (e.key === 'Escape') { e.preventDefault(); setPathText(null); } }} />
+                        <button className="app-secondary-button" type="submit" disabled={!ready || loading}>Go</button>
+                    </form>
+                )}
+                <button type="button" className="app-secondary-button" disabled={!ready} aria-pressed={pathText !== null} title="Type a path" onClick={() => setPathText(pathText === null ? cwd : null)}>{pathText === null ? '✎ Path' : '✕ Cancel'}</button>
+                <input className="app-input" type="search" placeholder="Filter files…" aria-label="Filter current folder" value={filter} onChange={e => setFilter(e.target.value)} />
+            </div>
+
+            {error ? <Note kind="error">{error}</Note> : null}
+            {notice ? <Note kind="info">{notice}</Note> : null}
+            {data?.truncated ? <Note kind="info">This folder is large — only the first entries are listed. Use the filter or open a sub-folder.</Note> : null}
+
+            <div className={`app-panel rmt-fm-list${dragging ? ' rmt-drop-active' : ''}`}
+                onDragOver={e => { if ([...e.dataTransfer.types].includes('Files')) { e.preventDefault(); setDragging(ready && !!data && busy !== 'upload'); } }}
+                onDragLeave={e => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragging(false); }}
+                onDrop={onDrop}>
+                <div className="rmt-fm-scroll" key={cwd}>
+                    {!ready ? (
+                        <div className="rmt-empty" role={ended ? 'alert' : 'status'}>
+                            {sessionMsg ? <strong>{sessionMsg}</strong> : null}
+                            {ended ? (
+                                <>
+                                    <p style={{ margin: '0 0 10px' }}>{s.message || 'The file session is not connected.'}</p>
+                                    <button type="button" className="app-primary-button" onClick={() => onReconnect(s)}>Reconnect</button>
+                                </>
+                            ) : null}
+                        </div>
+                    ) : !data ? (
+                        <p className="rmt-empty" role="status">{loading ? 'Loading folder…' : 'No folder loaded.'}</p>
+                    ) : (
+                        <table className="rmt-ftable" aria-busy={loading}>
+                            <thead>
+                                <tr><th>Name</th><th className="rmt-fc-size">Size</th><th className="rmt-fc-hide rmt-fc-perm">Permissions</th><th className="rmt-fc-hide rmt-fc-time">Modified</th><th className="rmt-fc-act">Actions</th></tr>
+                            </thead>
+                            <tbody>
+                                {entries.map(e => (
+                                    <tr key={e.path}>
+                                        <td>
+                                            <button type="button" className="rmt-fname" disabled={e.kind === 'other'} title={e.path} onClick={() => clickEntry(e)} onDoubleClick={() => { if (e.kind === 'dir') void load(e.path); }}>
+                                                <span aria-hidden="true">{ENTRY_ICON[e.kind]}</span>
+                                                <span className="rmt-truncate" style={{ fontWeight: e.kind === 'dir' ? 600 : 400 }}>{e.name}</span>
+                                                {busy === `ed:${e.path}` ? <span className="rmt-muted" style={{ fontSize: 11 }}>opening…</span> : null}
+                                            </button>
+                                        </td>
+                                        <td className="rmt-fc-size rmt-mono">{e.kind === 'dir' ? '—' : fmtSize(e.size)}</td>
+                                        <td className="rmt-fc-hide rmt-fc-perm rmt-mono">{permsOf(e)}</td>
+                                        <td className="rmt-fc-hide rmt-fc-time rmt-mono"><time>{fmtTime(e.mtime)}</time></td>
+                                        <td className="rmt-fc-act">
+                                            <div className="rmt-fact">
+                                                {canEdit(e) ? <button type="button" className="app-secondary-button" disabled={busy !== ''} onClick={() => void openEditor(e)}>Edit</button> : null}
+                                                {e.kind === 'file' || e.kind === 'symlink' ? <button type="button" className="app-secondary-button" disabled={busy === `dl:${e.path}`} onClick={() => void downloadEntry(e)}>Download</button> : null}
+                                                <button type="button" className="app-secondary-button" onClick={() => setDialog({ kind: 'rename', entry: e })}>Rename</button>
+                                                <button type="button" className="app-secondary-button rmt-danger" onClick={() => setDialog({ kind: 'delete', entry: e })}>Delete</button>
+                                            </div>
+                                        </td>
+                                    </tr>
+                                ))}
+                                {entries.length === 0 ? <tr><td colSpan={5} className="rmt-empty">{data.entries.length === 0 ? 'This folder is empty. Drop files here to upload.' : 'No entries match the filter.'}</td></tr> : null}
+                            </tbody>
+                        </table>
+                    )}
+                </div>
+                {dragging ? <div className="rmt-fm-drop" aria-hidden="true">Drop to upload to {cwd}</div> : null}
+            </div>
+            <div className="rmt-muted" style={{ fontSize: 12 }}>{data ? `${data.entries.length} item${data.entries.length === 1 ? '' : 's'}` : ''}{data ? ' · ' : ''}Upload limit 25 MB · Edit limit 512 KiB</div>
+
+            {dialog?.kind === 'mkdir' && data ? (
+                <NamePrompt title="New folder" label={`Folder name (in ${data.path})`} initial="" confirm="Create" onClose={() => setDialog(null)}
+                    onSubmit={async name => { await guard(() => sftpPost(sid!, 'mkdir', { path: joinPath(data.path, name) })); setDialog(null); setNotice(`Created ${name}.`); await load(data.path); }} />
+            ) : null}
+            {dialog?.kind === 'rename' && data ? (
+                <NamePrompt title={`Rename ${dialog.entry.name}`} label="New name" initial={dialog.entry.name} confirm="Rename" onClose={() => setDialog(null)}
+                    onSubmit={async name => {
+                        const entry = dialog.entry;
+                        if (name !== entry.name) await guard(() => sftpPost(sid!, 'rename', { from: entry.path, to: joinPath(parentOf(entry.path), name) }));
+                        setDialog(null); await load(data.path);
+                    }} />
+            ) : null}
+            {dialog?.kind === 'delete' && data ? (
+                <Modal title="Confirm delete" onClose={() => setDialog(null)} width={440}>
+                    <p style={{ margin: 0, overflowWrap: 'anywhere' }}>Delete {dialog.entry.kind === 'dir' ? 'folder' : 'file'} <strong className="rmt-mono">{dialog.entry.path}</strong>?{dialog.entry.kind === 'dir' ? ' Its contents will be removed.' : ''} This cannot be undone.</p>
+                    <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+                        <button type="button" className="app-secondary-button" data-cancel onClick={() => setDialog(null)}>Cancel</button>
+                        <button type="button" className="app-primary-button" style={{ background: '#dc2626' }} onClick={() => {
+                            const entry = dialog.entry; setDialog(null);
+                            void guard(() => sftpPost(sid!, 'delete', { path: entry.path, kind: entry.kind === 'dir' ? 'dir' : 'file' }))
+                                .then(() => { setNotice(`Deleted ${entry.name}.`); return load(data.path); }).catch(fail);
+                        }}>Delete</button>
+                    </div>
+                </Modal>
+            ) : null}
+            {editor ? (
+                <EditorModal file={editor} onClose={() => { setEditor(null); refresh(); }}
+                    onSave={async content => { await guard(() => sftpPost(sid!, 'upload', { path: editor.path, content })); setNotice(`Saved ${editor.name}.`); }} />
+            ) : null}
+        </div>
+    );
+}
+
+/* -------------------------------------------------------------------------- */
+/* Workspace tab strip + hosts sidebar                                        */
+/* -------------------------------------------------------------------------- */
+
+type ViewId = 'workspace' | 'hosts' | 'snippets' | 'credentials' | 'audit';
+type Filter = 'all' | 'pinned' | Protocol;
+type Toast = { kind: 'error' | 'info'; text: string } | null;
+
+const VIEWS: readonly (readonly [ViewId, string])[] = [['workspace', 'Workspace'], ['hosts', 'All Hosts'], ['snippets', 'Snippets'], ['credentials', 'Credentials'], ['audit', 'Audit']];
+
+function WorkspaceBar({ tabs, activeKey, view, sideOpen, onToggleSide, onSelect, onClose, onReconnect, onView }: {
+    tabs: TermSession[]; activeKey: string | null; view: ViewId; sideOpen: boolean; onToggleSide: () => void;
+    onSelect: (key: string) => void; onClose: (key: string) => void; onReconnect: ReconnectFn; onView: (view: ViewId) => void;
+}) {
+    const stripRef = useRef<HTMLDivElement>(null);
+    useEffect(() => {
+        const strip = stripRef.current;
+        const selected = strip?.querySelector<HTMLElement>('.rmt-stab[aria-selected=true]');
+        if (!strip || !selected) return;
+        const reveal = () => {
+            const delta = selected.getBoundingClientRect().left - strip.getBoundingClientRect().left;
+            strip.scrollLeft += Math.min(0, delta - 4) + Math.max(0, delta + selected.offsetWidth + 4 - strip.clientWidth);
+        };
+        reveal();
+        const observer = new ResizeObserver(reveal);
+        observer.observe(strip);
+        observer.observe(selected);
+        return () => observer.disconnect();
+    }, [activeKey, view, tabs.length]);
+    return (
+        <div className="rmt-wsbar">
+            {!sideOpen ? <button type="button" className="rmt-pill" aria-label="Show hosts sidebar" title="Show hosts sidebar" onClick={onToggleSide}>☰ Hosts</button> : null}
+            <div ref={stripRef} className="rmt-sess" role="tablist" aria-label="Open sessions">
+                {tabs.map(x => (
+                    <div key={x.key} className="rmt-stab" role="tab" aria-selected={view === 'workspace' && x.key === activeKey}>
+                        <button type="button" className="rmt-stab-main" onClick={() => onSelect(x.key)} title={`${x.mode === 'sftp' ? 'Files' : 'Terminal'} · ${x.target} · ${STATUS_LABEL[x.status]}${x.title ? ` · ${x.title}` : ''}`}>
+                            <span className="rmt-mode"><span aria-hidden="true">{x.mode === 'sftp' ? '📁' : '>_'}</span> {x.mode === 'sftp' ? 'Files' : 'Terminal'}</span>
+                            <span className={`rmt-dot${x.status === 'connecting' || x.status === 'auth' ? ' rmt-pulse' : ''}`} style={{ background: STATUS_COLOR[x.status] }} />
+                            <span className="rmt-stab-name">{x.host.name}</span>
+                            <span className="rmt-sr">{STATUS_LABEL[x.status]}</span>
+                            {x.mode === 'ssh' && x.title ? <span className="rmt-stab-sub rmt-truncate">{x.title}</span> : null}
+                        </button>
+                        {x.status === 'exited' || x.status === 'error' ? <button type="button" className="rmt-icon" aria-label={`Reconnect ${x.host.name}`} title="Reconnect" onClick={() => onReconnect(x)}>↻</button> : null}
+                        <button type="button" className="rmt-icon" aria-label={`Close ${x.mode === 'sftp' ? 'files' : 'terminal'} ${x.host.name}`} title="Close tab" onClick={() => onClose(x.key)}>×</button>
+                    </div>
+                ))}
+            </div>
+            <div className="rmt-views" role="group" aria-label="Views">
+                {VIEWS.map(([id, label]) => (
+                    <button key={id} type="button" className="rmt-pill" aria-pressed={view === id} onClick={() => onView(id)}>
+                        {id === 'workspace' && tabs.length > 0 ? `${label} (${tabs.length})` : label}
+                    </button>
+                ))}
+            </div>
+        </div>
+    );
+}
+
+type SidePill = 'all' | 'pinned' | 'ssh' | 'rdpvnc';
+
+function HostsSidebar({ hosts, folders, openHosts, activeHostId, busy, onCollapse, onAddHost, onAddFolder, onEditFolder, onDeleteFolder, onOpenHost, onTerminal, onFiles,
+    onEditHost, onLaunch, onProbe, onPin, onCopyCli, onDeleteHost, onQuick, onSshConfig, onExportJson, onImport }: {
+    hosts: Host[]; folders: Folder[]; openHosts: Map<string, { term: boolean; files: boolean }>; activeHostId: string | null; busy: string | null;
+    onCollapse: () => void; onAddHost: (folderId: string) => void; onAddFolder: (parentId: string) => void; onEditFolder: (f: Folder) => void; onDeleteFolder: (f: Folder) => void;
+    onOpenHost: (h: Host) => void; onTerminal: (h: Host) => void; onFiles: (h: Host) => void;
+    onEditHost: (h: Host) => void; onLaunch: (h: Host) => void; onProbe: (h: Host) => void; onPin: (h: Host) => void; onCopyCli: (h: Host) => void; onDeleteHost: (h: Host) => void;
+    onQuick: () => void; onSshConfig: () => void; onExportJson: () => void; onImport: () => void;
+}) {
+    const [search, setSearch] = useState('');
+    const [pill, setPill] = useState<SidePill>('all');
+    const [env, setEnv] = useState('all');
+    const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
+    const [menu, setMenu] = useState<{ key: string; anchor: HTMLButtonElement } | null>(null);
+    const menuRef = useRef<HTMLDivElement>(null);
+    useLayoutEffect(() => {
+        const panel = menuRef.current;
+        if (!menu || !panel) return;
+        // The browser top layer escapes both the tree scrollport and the sticky panel.
+        const anchor = menu.anchor.getBoundingClientRect();
+        panel.showPopover();
+        const left = Math.max(8, Math.min(anchor.right - panel.offsetWidth, window.innerWidth - panel.offsetWidth - 8));
+        const below = anchor.bottom + 5;
+        const top = below + panel.offsetHeight <= window.innerHeight - 8 ? below : anchor.top - panel.offsetHeight - 5;
+        panel.style.left = left + 'px';
+        panel.style.top = Math.max(8, top) + 'px';
+        panel.querySelector('button')?.focus({ preventScroll: true });
+        const dismiss = (event: Event) => {
+            if (event.target instanceof Node && (panel.contains(event.target) || menu.anchor.contains(event.target))) return;
+            setMenu(null);
+        };
+        const escape = (event: KeyboardEvent) => {
+            if (event.key !== 'Escape') return;
+            event.preventDefault();
+            menu.anchor.focus({ preventScroll: true });
+            setMenu(null);
+        };
+        const listeners = new AbortController();
+        const options = { capture: true, signal: listeners.signal };
+        window.addEventListener('pointerdown', dismiss, options);
+        window.addEventListener('focusin', dismiss, options);
+        window.addEventListener('scroll', dismiss, options);
+        window.addEventListener('resize', dismiss, options);
+        window.addEventListener('keydown', escape, options);
+        return () => {
+            listeners.abort();
+            if (panel.matches(':popover-open')) panel.hidePopover();
+        };
+    }, [menu]);
+    const [ioOpen, setIoOpen] = useState(false);
+    const toggle = (key: string) => setCollapsed(current => { const next = new Set(current); if (next.has(key)) next.delete(key); else next.add(key); return next; });
+
+    const needle = search.trim().toLowerCase();
+    const filtering = needle !== '' || pill !== 'all' || env !== 'all';
+    const folderIds = useMemo(() => new Set(folders.map(f => f.id)), [folders]);
+    const flat = useMemo(() => flattenFolders(folders), [folders]);
+    const parentMap = useMemo(() => new Map(folders.map(f => [f.id, f.parentId])), [folders]);
+    const shown = useMemo(() => hosts.filter(h => {
+        if (pill === 'pinned' && !h.pinned) return false;
+        if (pill === 'ssh' && h.protocol !== 'ssh') return false;
+        if (pill === 'rdpvnc' && h.protocol !== 'rdp' && h.protocol !== 'vnc') return false;
+        if (env !== 'all' && h.environment !== env) return false;
+        return !needle || [h.name, h.hostname, h.username, h.notes, ...h.tags].some(v => v.toLowerCase().includes(needle));
+    }), [hosts, pill, env, needle]);
+    const byFolder = useMemo(() => {
+        const map = new Map<string | null, Host[]>();
+        for (const h of shown) {
+            const key = h.folderId && folderIds.has(h.folderId) ? h.folderId : null;
+            const list = map.get(key);
+            if (list) list.push(h); else map.set(key, [h]);
+        }
+        for (const list of map.values()) list.sort((a, b) => a.name.localeCompare(b.name));
+        return map;
+    }, [shown, folderIds]);
+    const subtree = useMemo(() => {
+        const map = new Map<string, number>();
+        for (const f of flat) { let n = 0; for (const id of descendantIds(folders, f.id)) n += byFolder.get(id)?.length ?? 0; map.set(f.id, n); }
+        return map;
+    }, [flat, folders, byFolder]);
+    const pinned = useMemo(() => shown.filter(h => h.pinned).sort((a, b) => a.name.localeCompare(b.name)), [shown]);
+    const hiddenByAncestor = (f: Folder) => {
+        let parent = f.parentId; let guard = 0;
+        while (parent && guard++ < 16) { if (collapsed.has(parent)) return true; parent = parentMap.get(parent) ?? null; }
+        return false;
+    };
+    const uncategorized = byFolder.get(null) ?? [];
+
+    const hostRow = (h: Host, depth: number, prefix: string) => {
+        const open = openHosts.get(h.id);
+        const user = effectiveUser(h);
+        const sub = h.protocol === 'ssh' || h.protocol === 'sftp' ? `${user ? `${user}@` : ''}${bare(h.hostname)}` : `${h.protocol.toUpperCase()} · ${bare(h.hostname)}`;
+        const key = prefix + h.id;
+        const menuOpen = menu?.key === key;
+        const pick = (fn: (host: Host) => void) => () => { setMenu(null); fn(h); };
+        return (
+            <div key={key}>
+                <div className="rmt-hrow" data-open={open ? 'true' : undefined} data-menu={menuOpen} aria-current={activeHostId === h.id ? 'true' : undefined} style={{ paddingLeft: 6 + Math.min(depth, 4) * 10 }}>
+                    <button type="button" className="rmt-hmain" onClick={() => onOpenHost(h)}
+                        title={`${h.name}\n${statusOf(h).label} · ${h.protocol.toUpperCase()} ${bare(h.hostname)}:${h.port}`}>
+                        <StatusDot host={h} />
+                        <span className="rmt-hname">
+                            <span className="rmt-truncate">{h.pinned ? '★ ' : ''}{h.name}</span>
+                            <span className="rmt-hsub rmt-mono rmt-truncate">{sub}</span>
+                        </span>
+                        {h.protocol !== 'ssh' ? <span className="rmt-ptag rmt-tone" style={tone(PROTOCOL_COLOR[h.protocol])}>{h.protocol.toUpperCase()}</span> : null}
+                    </button>
+                    <span className="rmt-hact">
+                        {h.protocol === 'ssh' ? <button type="button" className="rmt-icon rmt-mono" aria-label={`Open terminal for ${h.name}`} title="Terminal" onClick={() => onTerminal(h)}>&gt;_</button> : null}
+                        {h.protocol === 'ssh' || h.protocol === 'sftp' ? <button type="button" className="rmt-icon" aria-label={`Open files for ${h.name}`} title="Files" onClick={() => onFiles(h)}>📁</button> : null}
+                        <button type="button" className="rmt-icon" aria-label={`More actions for ${h.name}`} aria-expanded={menuOpen} title="Edit / Launch / Probe" onClick={e => setMenu(menuOpen ? null : { key, anchor: e.currentTarget })}>⋯</button>
+                    </span>
+                </div>
+                {menuOpen ? (
+                    <div ref={menuRef} popover="manual" className="rmt-hmenu" role="group" aria-label={`Actions for ${h.name}`}>
+                        <button type="button" className="app-secondary-button" onClick={pick(onEditHost)}>Edit</button>
+                        <button type="button" className="app-secondary-button" disabled={busy === `c:${h.id}`} onClick={pick(onLaunch)}>{h.protocol === 'ssh' ? 'Launch (OS SSH)' : h.protocol === 'rdp' ? 'Launch (.rdp)' : 'Launch'}</button>
+                        <button type="button" className="app-secondary-button" disabled={busy === `p:${h.id}`} onClick={pick(onProbe)}>{busy === `p:${h.id}` ? 'Probing…' : 'Probe'}</button>
+                        <button type="button" className="app-secondary-button" onClick={pick(onPin)}>{h.pinned ? 'Unpin ★' : 'Pin ★'}</button>
+                        <button type="button" className="app-secondary-button" onClick={pick(onCopyCli)}>Copy CLI</button>
+                        <button type="button" className="app-secondary-button rmt-danger" onClick={pick(onDeleteHost)}>Delete</button>
+                    </div>
+                ) : null}
+            </div>
+        );
+    };
+
+    const sectionHead = (key: string, label: string, count: number, color?: string) => (
+        <div className="rmt-frow">
+            <button type="button" className="rmt-fmain" aria-expanded={!collapsed.has(key)} onClick={() => toggle(key)}>
+                <span className="rmt-caret" aria-hidden="true">{collapsed.has(key) ? '▸' : '▾'}</span>
+                {color ? <span className="rmt-dot" style={{ background: color }} /> : null}
+                <span className="rmt-truncate">{label}</span><b>{count}</b>
+            </button>
+        </div>
+    );
+
+    return (
+        <aside className="app-panel rmt-side" aria-label="Hosts explorer">
+            <div className="rmt-sbar">
+                <input className="app-input" type="search" placeholder="Search hosts..." aria-label="Search hosts" value={search} onChange={e => setSearch(e.target.value)} />
+                <button type="button" className="rmt-pill" title="Hide sidebar" aria-label="Collapse sidebar" onClick={onCollapse}>«</button>
+            </div>
+            <div className="rmt-sbar">
+                <button type="button" className="app-primary-button" onClick={() => onAddHost('')}>+ Host</button>
+                <button type="button" className="app-secondary-button" onClick={() => onAddFolder('')}>+ Folder</button>
+                <select className="app-input" aria-label="Environment" value={env} onChange={e => setEnv(e.target.value)} style={{ flex: '0 1 92px' }}>
+                    <option value="all">All envs</option>
+                    {ENVIRONMENTS.map(x => <option key={x} value={x}>{x[0]!.toUpperCase() + x.slice(1)}</option>)}
+                </select>
+            </div>
+            <div className="rmt-spills" role="group" aria-label="Filter hosts">
+                {([['all', 'All'], ['pinned', 'Pinned'], ['ssh', 'SSH'], ['rdpvnc', 'RDP/VNC']] as const).map(([id, label]) => (
+                    <button key={id} type="button" className="rmt-pill" aria-pressed={pill === id} onClick={() => setPill(id)}>{label}</button>
+                ))}
+            </div>
+
+            <div className="rmt-tree" role="tree" aria-label="Hosts">
+                {hosts.length === 0 ? <p className="rmt-muted" style={{ fontSize: 12, margin: 0, padding: 8 }}>No hosts yet. Use + Host or Quick Connect.</p> : null}
+                {hosts.length > 0 && shown.length === 0 ? <p className="rmt-muted" style={{ fontSize: 12, margin: 0, padding: 8 }}>No hosts match these filters.</p> : null}
+
+                {pinned.length > 0 ? (
+                    <div role="group">
+                        {sectionHead('__pinned', '★ Pinned', pinned.length)}
+                        {!collapsed.has('__pinned') ? pinned.map(h => hostRow(h, 1, 'pin:')) : null}
+                    </div>
+                ) : null}
+
+                {flat.map(f => {
+                    if (hiddenByAncestor(f)) return null;
+                    const count = subtree.get(f.id) ?? 0;
+                    if (filtering && count === 0) return null;
+                    const isCollapsed = collapsed.has(f.id);
+                    const own = byFolder.get(f.id) ?? [];
+                    return (
+                        <div key={f.id} role="group">
+                            <div className="rmt-frow" style={{ paddingLeft: Math.min(f.depth, 4) * 10 }}>
+                                <button type="button" className="rmt-fmain" aria-expanded={!isCollapsed} onClick={() => toggle(f.id)} title={f.name}>
+                                    <span className="rmt-caret" aria-hidden="true">{isCollapsed ? '▸' : '▾'}</span>
+                                    <span className="rmt-dot" style={{ background: f.color }} />
+                                    <span className="rmt-truncate">{f.name}</span><b>{count}</b>
+                                </button>
+                                <span className="rmt-hact">
+                                    <button type="button" className="rmt-icon" aria-label={`Add host to ${f.name}`} title="Add host" onClick={() => onAddHost(f.id)}>＋</button>
+                                    <button type="button" className="rmt-icon" aria-label={`Add sub-folder to ${f.name}`} title="Add sub-folder" onClick={() => onAddFolder(f.id)}>⊞</button>
+                                    <button type="button" className="rmt-icon" aria-label={`Edit ${f.name}`} title="Edit folder" onClick={() => onEditFolder(f)}>✎</button>
+                                    <button type="button" className="rmt-icon" aria-label={`Delete ${f.name}`} title="Delete folder" onClick={() => onDeleteFolder(f)}>✕</button>
+                                </span>
+                            </div>
+                            {!isCollapsed ? own.map(h => hostRow(h, f.depth + 1, 'f:')) : null}
+                        </div>
+                    );
+                })}
+
+                {uncategorized.length > 0 ? (
+                    <div role="group">
+                        {sectionHead('__none', 'Uncategorized', uncategorized.length, '#94a3b8')}
+                        {!collapsed.has('__none') ? uncategorized.map(h => hostRow(h, 1, 'u:')) : null}
+                    </div>
+                ) : null}
+            </div>
+
+            <div className="rmt-sfoot">
+                <button type="button" className="app-secondary-button" onClick={onQuick}><span className="rmt-mono" aria-hidden="true">&gt;_</span> Quick Connect</button>
+                <button type="button" className="app-secondary-button" disabled={busy === 'x:hosts/export/ssh-config'} onClick={onSshConfig}>SSH Config</button>
+                <button type="button" className="app-secondary-button" aria-expanded={ioOpen} onClick={() => setIoOpen(v => !v)}>Import / Export</button>
+                {ioOpen ? (
+                    <>
+                        <button type="button" className="app-secondary-button" onClick={onExportJson}>Export JSON</button>
+                        <button type="button" className="app-secondary-button" disabled={busy === 'import'} onClick={onImport}>Import JSON</button>
+                    </>
+                ) : null}
+            </div>
+        </aside>
     );
 }
 
@@ -1963,13 +2742,10 @@ function TerminalWorkspace({ sessions, activeKey, hosts, snippets, onSelect, onC
 /* Page state                                                                 */
 /* -------------------------------------------------------------------------- */
 
-type TabId = 'hosts' | 'terminal' | 'snippets' | 'credentials' | 'audit';
-type Filter = 'all' | 'pinned' | Protocol;
-type Toast = { kind: 'error' | 'info'; text: string } | null;
-
 function RemotePage({ apiBase }: PageProps) {
     const base = apiBase || DEFAULT_API_BASE;
-    const [tab, setTab] = useState<TabId>('hosts');
+    const [view, setView] = useState<ViewId>('hosts');
+    const [sideOpen, setSideOpen] = useState(() => typeof window === 'undefined' || window.innerWidth >= 900);
     const [hosts, setHosts] = useState<Host[]>([]);
     const [folders, setFolders] = useState<Folder[]>([]);
     const [credentials, setCredentials] = useState<Credential[]>([]);
@@ -1984,25 +2760,26 @@ function RemotePage({ apiBase }: PageProps) {
     const [search, setSearch] = useState('');
     const [env, setEnv] = useState('all');
     const [tag, setTag] = useState('all');
+    const [selHost, setSelHost] = useState<string | null>(null);
     const [snippetCategory, setSnippetCategory] = useState('all');
     const [snippetSearch, setSnippetSearch] = useState('');
     const [modal, setModal] = useState<
-        | { kind: 'host'; host: Host | null; initial: HostDraft } | { kind: 'folder'; folder: Folder | null } | { kind: 'quick' }
+        | { kind: 'host'; host: Host | null; initial: HostDraft } | { kind: 'folder'; folder: Folder | null; parentId?: string } | { kind: 'quick' }
         | { kind: 'credential'; credential: Credential | null } | { kind: 'snippet'; snippet: Snippet | null }
         | { kind: 'delete'; label: string; run: () => Promise<void> } | null>(null);
     const importRef = useRef<HTMLInputElement>(null);
-    const [sessions, setSessions] = useState<TermSession[]>([]);
+    const [tabs, setTabs] = useState<TermSession[]>([]);
     const [activeKey, setActiveKey] = useState<string | null>(null);
     const [, bump] = useReducer((n: number) => n + 1, 0);
-    const sessionsRef = useRef<TermSession[]>([]);
-    sessionsRef.current = sessions;
+    const tabsRef = useRef<TermSession[]>([]);
+    tabsRef.current = tabs;
     useEffect(() => {
-        const hide = () => { for (const s of sessionsRef.current) s.dispose(); };
+        const hide = () => { for (const s of tabsRef.current) s.dispose(); };
         window.addEventListener('pagehide', hide);
         return () => { window.removeEventListener('pagehide', hide); hide(); };
     }, []);
 
-    const say =useCallback((kind: 'error' | 'info', text: string) => setToast({ kind, text }), []);
+    const say = useCallback((kind: 'error' | 'info', text: string) => setToast({ kind, text }), []);
     useEffect(() => { if (toast?.kind === 'info') { const t = setTimeout(() => setToast(null), 4000); return () => clearTimeout(t); } return undefined; }, [toast]);
 
     const loadCore = useCallback(async () => {
@@ -2019,7 +2796,10 @@ function RemotePage({ apiBase }: PageProps) {
         try { setAudit((await api<{ entries: AuditEntry[] }>(base, 'audit?limit=300')).entries); } catch (e) { say('error', describeError(e)); }
     }, [base, say]);
     useEffect(() => { void loadCore(); }, [loadCore]);
-    useEffect(() => { if (tab === 'audit') void loadAudit(); }, [tab, loadAudit]);
+    useEffect(() => { if (view === 'audit') void loadAudit(); }, [view, loadAudit]);
+    useEffect(() => {
+        if (view === 'hosts' && selHost && !loading) document.getElementById(`rmt-card-${selHost}`)?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    }, [view, selHost, loading]);
 
     const run = useCallback(async (key: string, work: () => Promise<void>) => {
         setBusy(key);
@@ -2027,8 +2807,8 @@ function RemotePage({ apiBase }: PageProps) {
     }, [say]);
 
     const folderById = useMemo(() => new Map(folders.map(f => [f.id, f])), [folders]);
-    const flat = useMemo(() => flattenFolders(folders), [folders]);
     const allTags = useMemo(() => [...new Set(hosts.flatMap(h => h.tags))].sort(), [hosts]);
+    const flatFolders = useMemo(() => flattenFolders(folders), [folders]);
     const folderScope = useMemo(() => (folderSel && folderSel !== '__none' ? descendantIds(folders, folderSel) : null), [folders, folderSel]);
 
     const visible = useMemo(() => {
@@ -2044,6 +2824,17 @@ function RemotePage({ apiBase }: PageProps) {
         });
     }, [hosts, filter, folderSel, folderScope, env, tag, search]);
 
+    const activeTab = tabs.find(x => x.key === activeKey) ?? tabs[0] ?? null;
+    const openHosts = useMemo(() => {
+        const map = new Map<string, { term: boolean; files: boolean }>();
+        for (const t of tabs) {
+            const entry = map.get(t.host.id) ?? { term: false, files: false };
+            if (t.mode === 'sftp') entry.files = true; else entry.term = true;
+            map.set(t.host.id, entry);
+        }
+        return map;
+    }, [tabs]);
+
     const patchHost = (updated: Host) => setHosts(current => current.map(h => (h.id === updated.id ? updated : h)));
 
     const connect = (host: Host) => run(`c:${host.id}`, async () => {
@@ -2052,17 +2843,50 @@ function RemotePage({ apiBase }: PageProps) {
         await openLaunch(base, launch);
         say('info', host.protocol === 'rdp' ? `Downloaded ${host.name}.rdp` : `Launching ${launch.uri}`);
     });
-    const openTerminal = (host: Host) => {
-        const s = new TermSession(host, bump);
-        setSessions(current => [...current, s]); setActiveKey(s.key); setTab('terminal');
+
+    const addTab = (s: TermSession) => {
+        tabsRef.current = [...tabsRef.current, s];
+        setTabs(tabsRef.current); setActiveKey(s.key); setView('workspace');
+    };
+    const focusTab = (key: string) => { setActiveKey(key); setView('workspace'); };
+    const openTerminal = (host: Host, forceNew = false) => {
+        const existing = forceNew ? undefined : tabsRef.current.find(x => x.mode === 'ssh' && x.host.id === host.id);
+        if (existing) { focusTab(existing.key); return; }
+        const s = new TermSession(host, bump, 'ssh');
+        addTab(s);
         void s.connect();
     };
-    const closeSession = (key: string) => {
-        const index = sessions.findIndex(x => x.key === key);
-        sessions[index]?.dispose();
-        const rest = sessions.filter(x => x.key !== key);
-        setSessions(rest);
+    /** Files tab: reuses a live Terminal tab's SSH session (no re-auth); otherwise opens its own `mode: 'sftp'` session. */
+    const openFiles = (host: Host, from?: TermSession) => {
+        const list = tabsRef.current;
+        const src = from ?? list.find(x => x.mode === 'ssh' && x.host.id === host.id && x.status === 'connected' && x.sessionId !== null);
+        const live = src && src.status === 'connected' && src.sessionId !== null ? src : null;
+        const existing = list.find(x => x.mode === 'sftp' && x.host.id === host.id);
+        if (existing) {
+            if (live && existing.sessionId === null && existing.status !== 'connecting' && existing.status !== 'auth') existing.adopt(live.sessionId!, live.target);
+            focusTab(existing.key); return;
+        }
+        const s = new TermSession(host, bump, 'sftp');
+        addTab(s);
+        if (live) s.adopt(live.sessionId!, live.target); else void s.connect();
+    };
+    const closeTab = (key: string) => {
+        const list = tabsRef.current;
+        const index = list.findIndex(x => x.key === key);
+        list[index]?.dispose();
+        const rest = list.filter(x => x.key !== key);
+        tabsRef.current = rest;
+        setTabs(rest);
         setActiveKey(current => (current === key ? rest[Math.max(0, index - 1)]?.key ?? null : current));
+    };
+    const reconnectTab: ReconnectFn = (s, creds) => { setActiveKey(s.key); void s.connect(creds); };
+    const showInHosts = (host: Host) => {
+        setFilter('all'); setSearch(''); setEnv('all'); setTag('all'); setFolderSel(null); setSelHost(host.id); setView('hosts');
+    };
+    const openHost = (host: Host) => {
+        if (host.protocol === 'ssh') openTerminal(host);
+        else if (host.protocol === 'sftp') openFiles(host);
+        else showInHosts(host);
     };
     const copyCli = (host: Host) => { void copyText(cliFor(host)).then(ok => say(ok ? 'info' : 'error', ok ? 'Copied CLI command.' : 'Copy failed — select the command manually.')); };
     const probe = (host: Host) => run(`p:${host.id}`, async () => patchHost((await api<{ host: Host }>(base, `hosts/${host.id}/probe`, 'POST')).host));
@@ -2095,6 +2919,10 @@ function RemotePage({ apiBase }: PageProps) {
         kind: 'delete', label: `host “${host.name}”`,
         run: async () => { await api(base, `hosts/${host.id}`, 'DELETE'); setHosts(c => c.filter(h => h.id !== host.id)); void loadCore(); },
     });
+    const deleteFolder = (folder: Folder) => setModal({
+        kind: 'delete', label: `folder “${folder.name}” (its hosts and sub-folders move up one level)`,
+        run: async () => { await api(base, `folders/${folder.id}`, 'DELETE'); if (folderSel === folder.id) setFolderSel(null); await loadCore(); },
+    });
 
     const exportFile = (path: string, fallback: string) => run(`x:${path}`, () => download(base, path, fallback));
     const importFile = (file: File | undefined) => {
@@ -2117,86 +2945,70 @@ function RemotePage({ apiBase }: PageProps) {
         return ticket ? `${ticket.ticketNumber != null ? `#${ticket.ticketNumber}` : 'Ticket'}` : 'Ticket';
     };
 
-    const sideCount = (id: string) => { const scope = descendantIds(folders, id); return hosts.filter(h => h.folderId && scope.has(h.folderId)).length; };
-
     return (
         <div className="rmt" data-plugin-extension="remote-home">
             <style>{CSS}</style>
-            <header style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12, gap: 8, flexWrap: 'wrap' }}>
+            <header style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10, gap: 8, flexWrap: 'wrap' }}>
                 <div>
                     <h1 style={{ margin: 0, fontSize: 22 }}>Remote Access</h1>
-                    <p className="rmt-muted" style={{ margin: 0, fontSize: 13 }}>Manage hosts, check reachability and launch sessions.</p>
+                    <p className="rmt-muted" style={{ margin: 0, fontSize: 13 }}>Manage hosts, check reachability, open terminals and browse files over SFTP.</p>
                 </div>
                 <span className="rmt-muted" style={{ fontSize: 12 }}>{hosts.length} hosts · {hosts.filter(h => h.lastStatus === 'online').length} online</span>
             </header>
             {toast ? <div style={{ marginBottom: 10 }}><Note kind={toast.kind}>{toast.text}</Note></div> : null}
+            <input ref={importRef} type="file" accept="application/json,.json" hidden onChange={e => { importFile(e.target.files?.[0]); e.target.value = ''; }} />
 
-            <div className={tab === 'terminal' ? 'rmt-shell rmt-shell-terminal' : 'rmt-shell'}>
-                <aside className="app-panel rmt-side" aria-label="Remote navigation">
-                    <button type="button" className="app-primary-button" onClick={() => setModal({ kind: 'quick' })}><span className="rmt-mono" aria-hidden="true">&gt;_</span> Quick Connect</button>
-                    <div>
-                        <p className="rmt-h" style={{ marginBottom: 6 }}>Inventory</p>
-                        <div className="rmt-pills">
-                            <button type="button" className="rmt-pill" aria-pressed={filter === 'all'} onClick={() => { setFilter('all'); setTab('hosts'); }}>All Hosts <b>{hosts.length}</b></button>
-                            <button type="button" className="rmt-pill" aria-pressed={filter === 'pinned'} onClick={() => { setFilter('pinned'); setTab('hosts'); }}>Pinned <b>{hosts.filter(h => h.pinned).length}</b></button>
-                            {PROTOCOLS.map(p => <button key={p} type="button" className="rmt-pill" aria-pressed={filter === p} onClick={() => { setFilter(p); setTab('hosts'); }}>
-                                <span className="rmt-dot" style={{ background: PROTOCOL_COLOR[p] }} />{p.toUpperCase()}
-                                <b>{hosts.filter(h => h.protocol === p).length}</b>
-                            </button>)}
-                        </div>
-                    </div>
-                    <div>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
-                            <p className="rmt-h">Folders</p>
-                            <button type="button" className="rmt-pill" onClick={() => setModal({ kind: 'folder', folder: null })}>+ Folder</button>
-                        </div>
-                        <div role="group" aria-label="Folders">
-                            <div className="rmt-row" aria-current={folderSel === null}>
-                                <button type="button" className="rmt-choice" aria-pressed={folderSel === null} onClick={() => { setFolderSel(null); setTab('hosts'); }}>All folders <b>{hosts.length}</b></button>
-                            </div>
-                            {flat.map(folder => (
-                                <div key={folder.id} className="rmt-row" aria-current={folderSel === folder.id}>
-                                    {folder.depth > 0 && <span className="rmt-branches" style={{ width: folder.depth * 10 }} />}
-                                    <button type="button" className="rmt-choice" aria-pressed={folderSel === folder.id} onClick={() => { setFolderSel(folder.id); setTab('hosts'); }}>
-                                        <span className="rmt-dot" style={{ background: folder.color }} />
-                                        <span className="rmt-truncate" title={folder.name}>{folder.name}</span>
-                                        <b>{sideCount(folder.id)}</b>
-                                    </button>
-                                    <button type="button" className="rmt-icon" aria-label={`Edit ${folder.name}`} onClick={e => { e.stopPropagation(); setModal({ kind: 'folder', folder }); }}>✎</button>
-                                    <button type="button" className="rmt-icon" aria-label={`Delete ${folder.name}`} onClick={e => {
-                                        e.stopPropagation();
-                                        setModal({ kind: 'delete', label: `folder “${folder.name}” (its hosts and sub-folders move up one level)`, run: async () => {
-                                            await api(base, `folders/${folder.id}`, 'DELETE'); if (folderSel === folder.id) setFolderSel(null); await loadCore();
-                                        } });
-                                    }}>✕</button>
-                                </div>
-                            ))}
-                            <div className="rmt-row" aria-current={folderSel === '__none'}>
-                                <button type="button" className="rmt-choice" aria-pressed={folderSel === '__none'} onClick={() => { setFolderSel('__none'); setTab('hosts'); }}>Unfiled <b>{hosts.filter(h => !h.folderId).length}</b></button>
-                            </div>
-                        </div>
-                    </div>
-                    <div className="rmt-files">
-                        <button type="button" className="app-secondary-button" disabled={busy === 'x:hosts/export/ssh-config'} onClick={() => void exportFile('hosts/export/ssh-config', 'sidecar-ssh-config.txt')}>Export ~/.ssh/config</button>
-                        <button type="button" className="app-secondary-button" onClick={() => void exportFile('hosts/export/json', 'sidecar-remote-hosts.json')}>Export JSON</button>
-                        <button type="button" className="app-secondary-button" onClick={() => importRef.current?.click()}>Import JSON</button>
-                        <input ref={importRef} type="file" accept="application/json,.json" hidden onChange={e => { importFile(e.target.files?.[0]); e.target.value = ''; }} />
-                    </div>
-                </aside>
+            <div className="rmt-shell" data-side={sideOpen ? 'open' : 'closed'}>
+                <HostsSidebar hosts={hosts} folders={folders} openHosts={openHosts} activeHostId={view === 'workspace' ? activeTab?.host.id ?? null : null} busy={busy}
+                    onCollapse={() => setSideOpen(false)}
+                    onAddHost={folderId => setModal({ kind: 'host', host: null, initial: emptyDraft(folderId) })}
+                    onAddFolder={parentId => setModal({ kind: 'folder', folder: null, parentId })}
+                    onEditFolder={folder => setModal({ kind: 'folder', folder })} onDeleteFolder={deleteFolder}
+                    onOpenHost={openHost} onTerminal={host => openTerminal(host)} onFiles={host => openFiles(host)}
+                    onEditHost={host => setModal({ kind: 'host', host, initial: draftFromHost(host) })}
+                    onLaunch={host => void connect(host)} onProbe={host => void probe(host)} onPin={host => void togglePin(host)}
+                    onCopyCli={copyCli} onDeleteHost={deleteHost}
+                    onQuick={() => setModal({ kind: 'quick' })}
+                    onSshConfig={() => void exportFile('hosts/export/ssh-config', 'sidecar-ssh-config.txt')}
+                    onExportJson={() => void exportFile('hosts/export/json', 'sidecar-remote-hosts.json')}
+                    onImport={() => importRef.current?.click()} />
 
                 <section className="rmt-main" aria-label="Remote content">
-                    <div className="rmt-tabs" role="tablist">
-                        {([['hosts', 'Hosts'], ['terminal', sessions.length > 0 ? `Terminal (${sessions.length})` : 'Terminal'], ['snippets', 'Snippets'], ['credentials', 'Credentials Vault'], ['audit', 'Audit Log']] as const).map(([id, label]) => (
-                            <button key={id} type="button" role="tab" className="rmt-tab" aria-selected={tab === id} onClick={() => setTab(id)}>{label}</button>
-                        ))}
-                    </div>
+                    <WorkspaceBar tabs={tabs} activeKey={activeTab?.key ?? null} view={view} sideOpen={sideOpen} onToggleSide={() => setSideOpen(true)}
+                        onSelect={focusTab} onClose={closeTab} onReconnect={reconnectTab} onView={setView} />
 
-                    {loading ? <div className="app-panel" style={panelPad}>Loading…</div> : null}
+                    {loading && view !== 'workspace' ? <div className="app-panel" style={panelPad}>Loading…</div> : null}
 
-                    {!loading && tab === 'hosts' ? (
+                    {view === 'workspace' ? (
+                        activeTab ? (
+                            <>
+                                {activeTab.mode === 'sftp'
+                                    ? <FileManagerView key={activeTab.key} s={activeTab} onTerminal={host => openTerminal(host)} onReconnect={reconnectTab} />
+                                    : <TerminalWorkspace key={activeTab.key} s={activeTab} snippets={snippets} onReconnect={reconnectTab}
+                                        onFiles={s => openFiles(s.host, s)} onDuplicate={host => openTerminal(host, true)}
+                                        onOsLaunch={host => void connect(host)} onCopyCli={copyCli} />}
+                                <SessionModals s={activeTab} onReconnect={reconnectTab} />
+                            </>
+                        ) : (
+                            <WorkspaceWelcome hosts={hosts} onQuick={() => setModal({ kind: 'quick' })} onBrowse={() => setView('hosts')}
+                                onOpenHost={host => openTerminal(host)} onOpenFiles={host => openFiles(host)} />
+                        )
+                    ) : null}
+
+                    {!loading && view === 'hosts' ? (
                         <>
                             <div className="rmt-bar">
                                 <input className="app-input rmt-grow" type="search" placeholder="Search hosts, tags, notes…" aria-label="Search hosts" value={search} onChange={e => setSearch(e.target.value)} />
+                                <select className="app-input" aria-label="Protocol" value={filter} onChange={e => setFilter(e.target.value as Filter)}>
+                                    <option value="all">All protocols</option>
+                                    <option value="pinned">Pinned</option>
+                                    {PROTOCOLS.map(p => <option key={p} value={p}>{p.toUpperCase()}</option>)}
+                                </select>
+                                <select className="app-input" aria-label="Folder" value={folderSel ?? ''} onChange={e => setFolderSel(e.target.value || null)}>
+                                    <option value="">All folders</option>
+                                    {flatFolders.map(f => <option key={f.id} value={f.id}>{'  '.repeat(f.depth)}{f.name}</option>)}
+                                    <option value="__none">Unfiled</option>
+                                </select>
                                 <select className="app-input" aria-label="Environment" value={env} onChange={e => setEnv(e.target.value)}>
                                     <option value="all">All environments</option>
                                     {ENVIRONMENTS.map(x => <option key={x} value={x}>{x[0]!.toUpperCase() + x.slice(1)}</option>)}
@@ -2216,9 +3028,9 @@ function RemotePage({ apiBase }: PageProps) {
                             ) : (
                                 <div className="rmt-cards">
                                     {visible.map(host => (
-                                        <HostCard key={host.id} host={host} folder={host.folderId ? folderById.get(host.folderId) ?? null : null}
+                                        <HostCard key={host.id} host={host} selected={selHost === host.id} folder={host.folderId ? folderById.get(host.folderId) ?? null : null}
                                             contactName={contactName(host.contactId)} ticketLabel={ticketLabel(host.ticketId)} busy={busy === `c:${host.id}` || busy === `p:${host.id}`}
-                                            onConnect={() => (host.protocol === 'ssh' ? openTerminal(host) : void connect(host))}
+                                            onConnect={() => (host.protocol === 'ssh' ? openTerminal(host) : host.protocol === 'sftp' ? openFiles(host) : void connect(host))}
                                             onOsLaunch={() => void connect(host)}
                                             onCopy={() => copyCli(host)}
                                             onProbe={() => void probe(host)} onPin={() => void togglePin(host)}
@@ -2230,22 +3042,14 @@ function RemotePage({ apiBase }: PageProps) {
                         </>
                     ) : null}
 
-                    {tab === 'terminal' ? (
-                        <TerminalWorkspace sessions={sessions} activeKey={activeKey} hosts={hosts} snippets={snippets}
-                            onSelect={setActiveKey} onClose={closeSession}
-                            onReconnect={(s, creds) => { setActiveKey(s.key); void s.connect(creds); }}
-                            onNewSession={() => setTab('hosts')} onQuick={() => setModal({ kind: 'quick' })}
-                            onOpenHost={openTerminal} onOsLaunch={host => void connect(host)} onCopyCli={copyCli} />
-                    ) : null}
-
-                    {!loading && tab === 'snippets' ? (
+                    {!loading && view === 'snippets' ? (
                         <SnippetsTab snippets={snippets} category={snippetCategory} search={snippetSearch} onCategory={setSnippetCategory} onSearch={setSnippetSearch}
                             onNew={() => setModal({ kind: 'snippet', snippet: null })} onEdit={snippet => setModal({ kind: 'snippet', snippet })}
                             onDelete={snippet => setModal({ kind: 'delete', label: `snippet “${snippet.name}”`, run: async () => { await api(base, `snippets/${snippet.id}`, 'DELETE'); setSnippets(c => c.filter(s => s.id !== snippet.id)); } })}
                             onCopied={ok => say(ok ? 'info' : 'error', ok ? 'Copied command.' : 'Copy failed.')} />
                     ) : null}
 
-                    {!loading && tab === 'credentials' ? (
+                    {!loading && view === 'credentials' ? (
                         <>
                             <div className="rmt-bar">
                                 <div className="rmt-grow rmt-muted" style={{ fontSize: 13 }}>Reusable logins for your hosts. Secret values are write-only — they are stored server-side and never sent back to the browser.</div>
@@ -2276,7 +3080,7 @@ function RemotePage({ apiBase }: PageProps) {
                         </>
                     ) : null}
 
-                    {!loading && tab === 'audit' ? (
+                    {!loading && view === 'audit' ? (
                         <>
                             <div className="rmt-bar">
                                 <div className="rmt-grow rmt-muted" style={{ fontSize: 13 }}>Launches, downloads, probes and deletions (latest 300).</div>
@@ -2310,7 +3114,7 @@ function RemotePage({ apiBase }: PageProps) {
 
             {modal?.kind === 'host' ? <HostModal base={base} host={modal.host} initial={modal.initial} folders={folders} credentials={credentials} onClose={() => setModal(null)} onSave={draft => saveHost(modal.host, draft)} /> : null}
             {modal?.kind === 'folder' ? (
-                <FolderModal folders={folders} folder={modal.folder} onClose={() => setModal(null)} onSave={async value => {
+                <FolderModal folders={folders} folder={modal.folder} parentId={modal.parentId} onClose={() => setModal(null)} onSave={async value => {
                     if (modal.folder) await api(base, `folders/${modal.folder.id}`, 'PUT', value); else await api(base, 'folders', 'POST', value);
                     await loadCore(); setModal(null);
                 }} />
@@ -2321,7 +3125,7 @@ function RemotePage({ apiBase }: PageProps) {
                     onSave={async (q, connectAfter) => {
                         const saved = (await api<{ host: Host }>(base, 'hosts', 'POST', quickBody(q))).host;
                         setHosts(c => [saved, ...c]); setModal(null);
-                        if (connectAfter) { if (saved.protocol === 'ssh') openTerminal(saved); else await connect(saved); } else say('info', `Saved ${saved.name}.`);
+                        if (connectAfter) { if (saved.protocol === 'ssh') openTerminal(saved); else if (saved.protocol === 'sftp') openFiles(saved); else await connect(saved); } else say('info', `Saved ${saved.name}.`);
                     }} />
             ) : null}
             {modal?.kind === 'credential' ? (
