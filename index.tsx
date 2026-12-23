@@ -3189,7 +3189,7 @@ function FileManagerView({ s, onTerminal, onReconnect }: { s: TermSession; onTer
             ) : null}
             {dialog?.kind === 'delete' && data ? (
                 <Modal title="Confirm delete" onClose={() => setDialog(null)} width={440}>
-                    <p style={{ margin: 0, overflowWrap: 'anywhere' }}>Delete {dialog.entry.kind === 'dir' ? 'folder' : 'file'} <strong className="rmt-mono">{dialog.entry.path}</strong>?{dialog.entry.kind === 'dir' ? ' Only empty folders can be deleted.' : ''} This cannot be undone.</p>
+                    <p style={{ margin: 0, overflowWrap: 'anywhere' }}>Delete {dialog.entry.kind === 'dir' ? 'folder' : 'file'} <strong className="rmt-mono">{dialog.entry.path}</strong>?{dialog.entry.kind === 'dir' ? ' All contents of the folder will be permanently deleted.' : ''} This cannot be undone.</p>
                     <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
                         <button type="button" className="app-secondary-button" data-cancel onClick={() => setDialog(null)}>Cancel</button>
                         <button type="button" className="app-primary-button" style={{ background: '#dc2626' }} onClick={() => {
@@ -3207,7 +3207,7 @@ function FileManagerView({ s, onTerminal, onReconnect }: { s: TermSession; onTer
                         {selectedEntries.slice(0, 3).map(entry => <li key={entry.path} style={{ overflowWrap: 'anywhere' }}>{entry.name}</li>)}
                     </ul>
                     {selectedEntries.length > 3 ? <p className="rmt-muted" style={{ margin: '4px 0 0', fontSize: 12 }}>and {selectedEntries.length - 3} more</p> : null}
-                    {selectedEntries.some(entry => entry.kind === 'dir') ? <p className="rmt-muted" style={{ margin: '8px 0 0', fontSize: 12 }}>Selected folders are only deleted when they are empty.</p> : null}
+                    {selectedEntries.some(entry => entry.kind === 'dir') ? <p className="rmt-muted" style={{ margin: '8px 0 0', fontSize: 12 }}>Selected folders and all of their contents will be permanently deleted.</p> : null}
                     <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
                         <button type="button" className="app-secondary-button" data-cancel onClick={() => setDialog(null)}>Cancel</button>
                         <button type="button" className="app-primary-button" style={{ background: '#dc2626' }} disabled={locked || selectedEntries.length === 0}
