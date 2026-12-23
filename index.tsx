@@ -293,6 +293,9 @@ const CSS = `
  .rmt-fm-path>input{grid-column:1/-1}
 }
 .rmt-fm-path>.app-secondary-button{min-height:33px;font-size:12px;padding:5px 10px;border-radius:8px}
+.rmt-fm-bulk{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:7px 10px;border:1px solid var(--rmt-line);border-radius:9px;background:var(--rmt-soft);font-size:12px}
+.rmt-fm-bulk>span{margin-right:auto;font-weight:650}
+.rmt-fm-bulk button{min-height:30px;font-size:12px;padding:4px 9px;border-radius:8px}
 .rmt-crumbs{display:flex;align-items:center;overflow-x:auto;scrollbar-width:thin;gap:1px;height:36px;border:1px solid var(--rmt-line);border-radius:8px;padding:2px 6px;min-height:33px}
 .rmt-crumbs>span{flex:none;max-width:100%}
 .rmt .rmt-crumbs button{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;background:transparent;border:0;color:inherit;padding:2px 5px;border-radius:5px;font-size:12px}
@@ -309,6 +312,7 @@ const CSS = `
 .rmt-ftable .rmt-fc-size{width:92px;text-align:right}
 .rmt-ftable .rmt-fc-perm{width:110px;text-align:center}
 .rmt-ftable .rmt-fc-time{width:200px}
+.rmt-ftable .rmt-fc-check{width:38px;text-align:center}
 .rmt-ftable .rmt-fc-act{width:86px;text-align:right;white-space:nowrap}
 .rmt-ftable th button{display:inline-flex;align-items:center;gap:4px;background:none;border:0;padding:4px 0;font:inherit;color:inherit;text-transform:inherit;letter-spacing:inherit}
 .rmt-ftable th button:hover,.rmt-ftable th:not([aria-sort=none]) button{color:var(--rmt-accent)}
@@ -352,6 +356,12 @@ const CSS = `
 .rmt-tile,.rmt-ftable tbody tr{cursor:pointer;user-select:none}
 .rmt-tile:hover{background:var(--rmt-soft)}
 .rmt-fm [data-selected=true]{background:#3b82f619;outline:2px solid var(--rmt-accent);outline-offset:-2px}
+.rmt-fm .rmt-drop-target{background:#3b82f626;outline:2px dashed var(--rmt-accent);outline-offset:-3px}
+.rmt-fm [data-dragging=true]{opacity:.55}
+.rmt-fm input[type=checkbox].rmt-check{width:16px;height:16px;margin:0;accent-color:var(--rmt-accent);cursor:pointer;vertical-align:middle}
+.rmt-tile .rmt-tile-check{position:absolute;top:8px;left:8px;z-index:1;opacity:0;pointer-events:none;transition:opacity .12s}
+.rmt-tile:is(:hover,:focus-within,[data-selected=true]) .rmt-tile-check{opacity:1;pointer-events:auto}
+@media(hover:none),(pointer:coarse){.rmt-tile .rmt-tile-check{opacity:1;pointer-events:auto}}
 .rmt .rmt-editor{width:100%;height:clamp(180px,85dvh - 205px,680px);font-size:13px;color-scheme:dark;caret-color:#93c5fd;background:#090f1b;color:#dce9ff;border:1px solid #334155;border-radius:9px;resize:none;white-space:pre;overflow:auto;tab-size:4;line-height:1.65;padding:14px 16px}
 .rmt-editor-foot{border-top:1px solid var(--rmt-line);padding-top:10px}
 .rmt-editor-foot>div{margin-left:auto}
@@ -2105,7 +2115,7 @@ function TerminalWorkspace({ s, snippets, onReconnect, onFiles, onDuplicate, onO
 
 type FsEntry = { name: string; path: string; kind: 'dir' | 'file' | 'symlink' | 'other'; size: number; mtime?: number | string | null; mode?: number; permissions?: string };
 type FsList = { path: string; parentPath: string | null; entries: FsEntry[]; truncated?: boolean };
-type FmDialog = { kind: 'mkdir' } | { kind: 'rename'; entry: FsEntry } | { kind: 'delete'; entry: FsEntry };
+type FmDialog = { kind: 'mkdir' } | { kind: 'rename'; entry: FsEntry } | { kind: 'delete'; entry: FsEntry } | { kind: 'extract'; entry: FsEntry } | { kind: 'delete-selected' };
 
 type SortBy = 'name' | 'mtime' | 'size' | 'type';
 type SortDir = 'asc' | 'desc';
@@ -2131,6 +2141,10 @@ function mediaPreviewKind(name: string): { kind: 'image' | 'video'; mime: string
     return mime ? { kind: mime.startsWith('image/') ? 'image' : 'video', mime } : null;
 }
 const canPreview = (entry: FsEntry) => entry.kind === 'file' && !!mediaPreviewKind(entry.name);
+const isArchive = (entry: FsEntry) =>
+    entry.kind === 'file' &&
+    /\.(zip|tar|tar\.gz|tgz|tar\.bz2|tbz2|tar\.xz|txz|7z)$/i.test(entry.name);
+const archiveBaseName = (name: string) => name.replace(/\.(tar\.gz|tar\.bz2|tar\.xz|tgz|tbz2|txz|zip|tar|7z)$/i, '') || name;
 const PREVIEW_MAX = 50 * 1024 * 1024;
 const previewErrors: Record<number, string> = {
     413: 'This file exceeds the 50 MiB transfer limit and cannot be previewed.',
@@ -2141,6 +2155,7 @@ const previewErrors: Record<number, string> = {
 
 const EDIT_MAX = 512 * 1024;
 const UPLOAD_MAX = 25 * 1024 * 1024;
+const ENTRY_MIME = 'application/x-rmt-entries';
 
 class SftpError extends Error {
     constructor(readonly status: number, readonly code: string) { super(code); }
@@ -2148,6 +2163,12 @@ class SftpError extends Error {
 const SFTP_ERROR: Record<string, string> = {
     binary_file: 'This is a binary file. Use Download to save a copy.',
     not_a_file: 'This path does not point to a file.', transfer_limit: 'Too many active transfers. Try again shortly.',
+    unsupported_archive: 'This archive format cannot be extracted on the remote server.',
+    extractor_missing: 'The remote server has no extractor available for this archive format.',
+    extract_failed: 'The archive could not be extracted on the remote server.',
+    destination_not_directory: 'The extraction destination is not a folder.',
+    exec_unsupported: 'The remote server does not allow running extractors over SSH.',
+    invalid_move: 'That move is not allowed — the destination is inside the item or is the item itself.',
     sftp_unsupported: 'This host does not support SFTP.', sftp_unavailable: 'SFTP is unavailable. Try reconnecting.',
     sftp_timeout: 'The file operation timed out.', sftp_failed: 'The server could not complete the file operation.',
     not_found: 'That path was not found on the server.', no_such_file: 'That path was not found on the server.',
@@ -2216,6 +2237,7 @@ const iconPaths = {
     text: 'M5 2h9l5 5v15H5Z M14 2v6h5M9 12h6m-6 4h5',
     image: 'M3 3h18v18H3Z M3 18l5-5 4 4 5-6 4 4 M10 8a2 2 0 1 1-4 0 2 2 0 1 1 4 0',
     archive: 'M3 4h18v5H3Z M5 9v11h14V9 M10 13h4',
+    extract: 'M3 4h18v5H3Z M5 9v11h14V9 M12 11v6m-2.5-2.5L12 17l2.5-2.5',
     terminal: 'm4 6 6 6-6 6m9 0h7',
     pin: 'M8 3h8l-1 8 4 4H5l4-4Z M12 15v7',
     bolt: 'M14 2 4 14h7l-1 8 10-12h-7Z',
@@ -2336,7 +2358,7 @@ function EditorModal({ file, onSave, onClose }: {
 }
 
 type FileMenu = { entry: FsEntry | null; x: number; y: number; anchor: HTMLElement };
-type FileAction = { icon: IconName; label: string; run: () => void };
+type FileAction = { icon: IconName; label: string; run: () => void; disabled?: boolean };
 
 function FileActions({ menu, actions, close }: { menu: FileMenu; actions: FileAction[]; close: () => void }) {
     const ref = useRef<HTMLDivElement>(null);
@@ -2379,6 +2401,7 @@ function FileActions({ menu, actions, close }: { menu: FileMenu; actions: FileAc
                 buttons[(index + (e.key === 'ArrowDown' ? 1 : -1) + buttons.length) % buttons.length]?.focus();
             }}>
             {actions.map(action => <button type="button" key={action.label} className={action.icon === 'trash' ? 'rmt-danger' : ''}
+                disabled={action.disabled}
                 onClick={() => { close(); menu.anchor.focus({ preventScroll: true }); action.run(); }}>
                 <Icon name={action.icon} /> {action.label}
             </button>)}
@@ -2493,7 +2516,14 @@ function FileManagerView({ s, onTerminal, onReconnect }: { s: TermSession; onTer
         setView(next);
         try { localStorage.setItem('rmt_fm_view', next); } catch { /* Storage is optional. */ }
     };
-    const [selected, setSelected] = useState<string | null>(null);
+    const [selected, setSelected] = useState<Set<string>>(() => new Set());
+    const anchorRef = useRef<string | null>(null);
+    const selectAllRef = useRef<HTMLInputElement>(null);
+    const dragEntriesRef = useRef<FsEntry[]>([]);
+    const dragBlockRef = useRef(false);
+    const [dragPaths, setDragPaths] = useState<Set<string>>(() => new Set());
+    const [dropTarget, setDropTarget] = useState<string | null>(null);
+    const [busyNote, setBusyNote] = useState('');
     const [previewPath, setPreviewPath] = useState<string | null>(null);
     const [sortBy, setSortBy] = useState<SortBy>(() => {
         try {
@@ -2517,12 +2547,16 @@ function FileManagerView({ s, onTerminal, onReconnect }: { s: TermSession; onTer
     const sortArrow = <Icon name={sortDir === 'asc' ? 'arrowUp' : 'arrowDown'} size={14} />;
     const sortHeader = (key: SortBy, label: string, className?: string) => (
         <th className={className} aria-sort={sortBy !== key ? 'none' : sortDir === 'asc' ? 'ascending' : 'descending'}>
-            <button type="button" onClick={() => changeSort(key)}>{label}{sortBy === key && sortArrow}</button>
+            <button type="button" onClick={e => { e.stopPropagation(); changeSort(key); }}>{label}{sortBy === key && sortArrow}</button>
         </th>
     );
     const [menu, setMenu] = useState<FileMenu | null>(null);
     const closeMenu = useCallback(() => setMenu(null), []);
     const locked = !ready || loading || !!busy;
+    const clearSelection = useCallback(() => {
+        setSelected(prev => prev.size ? new Set() : prev);
+        anchorRef.current = null;
+    }, []);
 
     const guard = useCallback(async <T,>(work: () => Promise<T>): Promise<T> => {
         try { return await work(); } catch (e) { if (isGone(e) && sid === s.sessionId) s.expire(); throw e; }
@@ -2533,7 +2567,7 @@ function FileManagerView({ s, onTerminal, onReconnect }: { s: TermSession; onTer
         setError(describeFs(e));
     }, [s, sid]);
 
-    const load = useCallback(async (path?: string) => {
+    const load = useCallback(async (path?: string, options?: { clearSelection?: boolean }) => {
         if (!sid || sid !== s.sessionId) return;
         const id = ++reqRef.current;
         setLoading(true); setError(''); setMenu(null); setDragging(false);
@@ -2541,9 +2575,22 @@ function FileManagerView({ s, onTerminal, onReconnect }: { s: TermSession; onTer
             const res = await sftpCall(sid, 'list', path ? { path } : {});
             const list = await res.json() as FsList;
             if (id !== reqRef.current) return;
-            setData({ ...list, entries: Array.isArray(list.entries) ? list.entries : [] });
-            if (s.fmPath !== list.path) { setFilter(''); setSelected(null); }
-            else setSelected(old => list.entries?.some(entry => entry.path === old) ? old : null);
+            const entriesList = Array.isArray(list.entries) ? list.entries : [];
+            setData({ ...list, entries: entriesList });
+            if (s.fmPath !== list.path) {
+                setFilter('');
+                setSelected(new Set()); anchorRef.current = null;
+            } else if (options?.clearSelection) {
+                setSelected(new Set()); anchorRef.current = null;
+            } else {
+                const present = new Set(entriesList.map(entry => entry.path));
+                if (anchorRef.current && !present.has(anchorRef.current)) anchorRef.current = null;
+                setSelected(old => {
+                    if (!old.size) return old;
+                    const next = new Set([...old].filter(p => present.has(p)));
+                    return next.size === old.size ? old : next;
+                });
+            }
             s.fmPath = list.path;
             if (!path && !s.fmHome) s.fmHome = list.path;
             setPathText(null);
@@ -2552,7 +2599,9 @@ function FileManagerView({ s, onTerminal, onReconnect }: { s: TermSession; onTer
 
     useEffect(() => {
         setPreviewPath(null);
-        if (ready) void load(s.fmPath || undefined); else { setData(null); setMenu(null); setDialog(null); setLoading(false); setDragging(false); }
+        setSelected(new Set()); anchorRef.current = null;
+        dragEntriesRef.current = []; setDragPaths(new Set()); setDropTarget(null); setBusyNote('');
+        if (ready) void load(s.fmPath || undefined, { clearSelection: true }); else { setData(null); setMenu(null); setDialog(null); setLoading(false); setDragging(false); }
         return () => { reqRef.current++; };
     }, [ready, sid, load, s]);
     useEffect(() => { if (!notice) return undefined; const t = setTimeout(() => setNotice(''), 3500); return () => clearTimeout(t); }, [notice]);
@@ -2563,6 +2612,36 @@ function FileManagerView({ s, onTerminal, onReconnect }: { s: TermSession; onTer
             .filter(e => !needle || e.name.toLowerCase().includes(needle))
             .sort((a, b) => compareEntries(a, b, sortBy, sortDir));
     }, [data, filter, sortBy, sortDir]);
+    const selectedEntries = useMemo(() => entries.filter(e => selected.has(e.path)), [entries, selected]);
+    const allSelected = entries.length > 0 && entries.every(e => selected.has(e.path));
+    const someSelected = entries.some(e => selected.has(e.path));
+    const regularFileCount = selectedEntries.filter(e => e.kind === 'file').length;
+    useEffect(() => { if (selectAllRef.current) selectAllRef.current.indeterminate = someSelected && !allSelected; }, [someSelected, allSelected]);
+    useEffect(() => {
+        const onKey = (e: KeyboardEvent) => {
+            if (e.defaultPrevented) return;
+            const overlay = !!dialog || !!editor || previewPath !== null || !!menu || !!document.querySelector('dialog[open], .rmt-hmenu:popover-open');
+            if (overlay) return;
+            const target = e.target as HTMLElement | null;
+            const isTextInput = target?.tagName === 'INPUT' && (target as HTMLInputElement).type !== 'checkbox';
+            const typing = !!target && (isTextInput || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable);
+            if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'a') {
+                if (typing) return;
+                e.preventDefault();
+                if (locked) return;
+                setSelected(new Set(entries.map(x => x.path)));
+                anchorRef.current = entries[0]?.path ?? null;
+                return;
+            }
+            if (e.key === 'Escape') {
+                if (selected.size === 0 && anchorRef.current === null) return;
+                e.preventDefault();
+                clearSelection();
+            }
+        };
+        window.addEventListener('keydown', onKey);
+        return () => window.removeEventListener('keydown', onKey);
+    }, [dialog, editor, previewPath, menu, locked, entries, selected.size, clearSelection]);
     const gallery = useMemo(() => entries.filter(canPreview), [entries]);
     const previewIndex = previewPath === null ? -1 : gallery.findIndex(entry => entry.path === previewPath);
 
@@ -2573,7 +2652,7 @@ function FileManagerView({ s, onTerminal, onReconnect }: { s: TermSession; onTer
         const nav = crumbsRef.current;
         if (nav) nav.scrollLeft = nav.scrollWidth;
     }, [cwd, editingPath]);
-    const refresh = () => void load(cwd || undefined);
+    const refresh = () => void load(cwd || undefined, { clearSelection: true });
 
     const upload = async (files: File[]) => {
         if (locked || !sid || !data || files.length === 0) return;
@@ -2605,6 +2684,189 @@ function FileManagerView({ s, onTerminal, onReconnect }: { s: TermSession; onTer
             setNotice(`Downloaded ${entry.name}.`);
         } catch (e) { fail(e); } finally { setBusy(''); }
     };
+    const downloadSelected = async () => {
+        if (!sid || locked) return;
+        const files = selectedEntries.filter(e => e.kind === 'file');
+        if (!files.length) return;
+        setBusy('download'); setError('');
+        let done = 0;
+        const failures: string[] = [];
+        for (const entry of files) {
+            try {
+                const res = await sftpCall(sid, 'download', { path: entry.path }, { headers: { accept: '*/*' } });
+                saveBlob(await res.blob(), entry.name);
+                done++;
+            } catch (e) {
+                if (isGone(e)) { fail(e); break; }
+                failures.push(`${entry.name}: ${describeFs(e)}`);
+            }
+        }
+        setBusy('');
+        if (done) setNotice(`Downloaded ${done} of ${files.length} file${files.length === 1 ? '' : 's'}.`);
+        if (failures.length) setError(failures.length > 1 ? `${failures[0]} Plus ${failures.length - 1} more failures.` : failures[0]!);
+    };
+    const deleteSelected = async () => {
+        if (!sid || !data || locked) return;
+        const items = selectedEntries;
+        if (!items.length) return;
+        const dir = data.path;
+        setDialog(null); setBusy('delete'); setError('');
+        const failed = new Set<string>();
+        const failures: string[] = [];
+        let done = 0; let gone = false;
+        for (let i = 0; i < items.length; i++) {
+            const entry = items[i]!;
+            try {
+                await guard(() => sftpPost(sid, 'delete', { path: entry.path, kind: entry.kind === 'dir' ? 'dir' : 'file' }));
+                done++;
+            } catch (e) {
+                if (isGone(e)) {
+                    gone = true; fail(e);
+                    for (let j = i; j < items.length; j++) failed.add(items[j]!.path);
+                    break;
+                }
+                failed.add(entry.path);
+                failures.push(`${entry.name}: ${describeFs(e)}`);
+            }
+        }
+        setBusy('');
+        setSelected(failed);
+        anchorRef.current = failed.size ? [...failed][0]! : null;
+        if (done === items.length) setNotice(`Deleted ${done} item${done === 1 ? '' : 's'}.`);
+        else setNotice(`Deleted ${done} of ${items.length} items.${failed.size ? ` ${failed.size} failed.` : ''}`);
+        if (!gone) await load(dir);
+        if (failures.length) setError(failures.length > 1 ? `${failures[0]} Plus ${failures.length - 1} more failures.` : failures[0]!);
+    };
+    const extractArchive = async (entry: FsEntry, folderName?: string) => {
+        if (!sid || locked) return;
+        const destination = folderName !== undefined ? joinPath(cwd, folderName) : undefined;
+        setBusy('extract'); setBusyNote(`Extracting ${entry.name}…`); setError('');
+        try {
+            const body = destination ? { path: entry.path, destination } : { path: entry.path };
+            const res = await guard(() => sftpPost(sid, 'extract', body));
+            const payload = await res.json().catch(() => null) as { warnings?: unknown; warning?: unknown; destination?: unknown } | null;
+            const rawWarnings = payload?.warnings;
+            const warnings = Array.isArray(rawWarnings)
+                ? rawWarnings.filter(w => w != null).map(w => String(w))
+                : typeof rawWarnings === 'string' ? [rawWarnings]
+                    : typeof payload?.warning === 'string' ? [payload.warning] : [];
+            const destLabel = typeof payload?.destination === 'string' && payload.destination
+                ? payload.destination : destination ?? parentOf(entry.path);
+            setNotice(`Extracted ${entry.name} to ${destLabel}.${warnings.length ? ` Warnings: ${warnings.join('; ')}` : ''}`);
+            await load(cwd || undefined);
+        } catch (e) { fail(e); } finally { setBusy(''); setBusyNote(''); }
+    };
+    const targetIsDirectory = (dest: string): boolean => {
+        if (!data) return false;
+        const entry = data.entries.find(x => x.path === dest);
+        if (entry) return entry.kind === 'dir';
+        return dest === data.parentPath || crumbsOf(cwd).some(c => c.path === dest && c.path !== cwd);
+    };
+    const validMoveItems = (dest: string, items: FsEntry[]): boolean => {
+        if (locked || !data || !dest || dest === cwd || items.length === 0) return false;
+        if (!targetIsDirectory(dest)) return false;
+        return items.every(item => dest !== item.path && !(item.kind === 'dir' && dest.startsWith(item.path + '/')));
+    };
+    const moveEntries = async (dest: string, items: FsEntry[]) => {
+        if (!sid || !data || locked || !validMoveItems(dest, items)) return;
+        const dir = data.path;
+        setBusy('move'); setError('');
+        const failed = new Set<string>();
+        const failures: string[] = [];
+        let done = 0; let gone = false;
+        for (let i = 0; i < items.length; i++) {
+            const item = items[i]!;
+            try {
+                await guard(() => sftpPost(sid, 'rename', { from: item.path, to: joinPath(dest, item.name) }));
+                done++;
+            } catch (e) {
+                if (isGone(e)) {
+                    gone = true; fail(e);
+                    for (let j = i; j < items.length; j++) failed.add(items[j]!.path);
+                    break;
+                }
+                failed.add(item.path);
+                failures.push(`${item.name}: ${describeFs(e)}`);
+            }
+        }
+        setBusy('');
+        const destName = dest === '/' ? '/' : dest.slice(dest.lastIndexOf('/') + 1) || dest;
+        if (done === items.length) setNotice(`Moved ${done} item${done === 1 ? '' : 's'} to ${destName}.`);
+        else setNotice(`Moved ${done} of ${items.length} items to ${destName}.${failed.size ? ` ${failed.size} failed.` : ''}`);
+        setSelected(failed);
+        anchorRef.current = failed.size ? [...failed][0]! : null;
+        if (!gone) await load(dir);
+        if (failures.length) setError(failures.length > 1 ? `${failures[0]} Plus ${failures.length - 1} more failures.` : failures[0]!);
+    };
+    const dropTargetProps = (dest: string) => ({
+        onDragOver: (e: DragEvent<HTMLElement>) => {
+            if (!Array.from(e.dataTransfer.types).includes(ENTRY_MIME) && dragEntriesRef.current.length === 0) return;
+            if (!validMoveItems(dest, dragEntriesRef.current)) {
+                setDropTarget(prev => prev === dest ? null : prev);
+                return;
+            }
+            e.preventDefault(); e.stopPropagation();
+            e.dataTransfer.dropEffect = 'move';
+            setDropTarget(prev => prev === dest ? prev : dest);
+        },
+        onDragLeave: (e: DragEvent<HTMLElement>) => {
+            if (!Array.from(e.dataTransfer.types).includes(ENTRY_MIME) && dragEntriesRef.current.length === 0) return;
+            if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+            setDropTarget(prev => prev === dest ? null : prev);
+        },
+        onDrop: (e: DragEvent<HTMLElement>) => {
+            if (!Array.from(e.dataTransfer.types).includes(ENTRY_MIME) && dragEntriesRef.current.length === 0) return;
+            e.preventDefault(); e.stopPropagation();
+            setDropTarget(prev => prev === dest ? null : prev);
+            const items = dragEntriesRef.current;
+            dragEntriesRef.current = [];
+            setDragPaths(new Set());
+            if (!validMoveItems(dest, items)) return;
+            void moveEntries(dest, items);
+        },
+    });
+    const startEntryDrag = (entry: FsEntry, e: DragEvent<HTMLElement>) => {
+        if (locked) { dragBlockRef.current = false; e.preventDefault(); return; }
+        const target = e.target instanceof Element ? e.target : null;
+        if (dragBlockRef.current || target?.closest('input, .rmt-more, [data-no-drag]')) {
+            dragBlockRef.current = false; e.preventDefault(); return;
+        }
+        let items: FsEntry[];
+        if (selected.has(entry.path)) {
+            items = selectedEntries.length ? selectedEntries : [entry];
+        } else {
+            setSelected(new Set([entry.path]));
+            anchorRef.current = entry.path;
+            items = [entry];
+        }
+        dragEntriesRef.current = items;
+        setDragPaths(new Set(items.map(x => x.path)));
+        setMenu(null);
+        e.dataTransfer.effectAllowed = 'move';
+        e.dataTransfer.setData(ENTRY_MIME, JSON.stringify(items.map(x => x.path)));
+    };
+    const endEntryDrag = () => {
+        dragBlockRef.current = false;
+        dragEntriesRef.current = [];
+        setDragPaths(new Set());
+        setDropTarget(null);
+    };
+    const toggleEntry = (entry: FsEntry) => {
+        if (locked) return;
+        setSelected(prev => { const next = new Set(prev); if (next.has(entry.path)) next.delete(entry.path); else next.add(entry.path); return next; });
+        anchorRef.current = entry.path;
+    };
+    const toggleAll = () => {
+        if (locked) return;
+        const wasAll = entries.length > 0 && entries.every(e => selected.has(e.path));
+        setSelected(prev => {
+            const all = entries.length > 0 && entries.every(e => prev.has(e.path));
+            const next = new Set(prev);
+            for (const entry of entries) { if (all) next.delete(entry.path); else next.add(entry.path); }
+            return next;
+        });
+        anchorRef.current = wasAll ? null : (entries[0]?.path ?? null);
+    };
     const openEditor = async (entry: FsEntry) => {
         if (!sid) return;
         if (entry.size > EDIT_MAX) { setNotice(`${entry.name} is larger than 512 KiB — use Download instead.`); return; }
@@ -2619,7 +2881,8 @@ function FileManagerView({ s, onTerminal, onReconnect }: { s: TermSession; onTer
     };
     const openEntry = (entry: FsEntry) => {
         if (locked) return;
-        setSelected(entry.path);
+        setSelected(new Set([entry.path]));
+        anchorRef.current = entry.path;
         setError('');
         if (entry.kind === 'dir' || entry.kind === 'symlink') void load(entry.path);
         else if (canPreview(entry)) setPreviewPath(entry.path);
@@ -2627,6 +2890,7 @@ function FileManagerView({ s, onTerminal, onReconnect }: { s: TermSession; onTer
     };
 
     const onDrop = (event: DragEvent<HTMLDivElement>) => {
+        if (Array.from(event.dataTransfer.types).includes(ENTRY_MIME)) { event.preventDefault(); setDragging(false); setDropTarget(null); return; }
         event.preventDefault(); setDragging(false);
         if (locked || !data) return;
         if (Array.from(event.dataTransfer.items ?? []).some(item => item.webkitGetAsEntry?.()?.isDirectory)) {
@@ -2640,16 +2904,36 @@ function FileManagerView({ s, onTerminal, onReconnect }: { s: TermSession; onTer
     const ended = s.status === 'exited' || s.status === 'error';
     const showMenu = (entry: FsEntry | null, x: number, y: number, anchor: HTMLElement) => {
         if (locked || !data) return;
-        setSelected(entry?.path ?? null);
+        if (entry) {
+            if (!selected.has(entry.path)) {
+                setSelected(new Set([entry.path]));
+                anchorRef.current = entry.path;
+            }
+        } else {
+            clearSelection();
+        }
         setMenu({ entry, x, y, anchor });
     };
     const actions: FileAction[] = [];
-    if (menu?.entry) {
+    const bulkContext = !!menu?.entry && selected.size > 1 && selected.has(menu.entry.path);
+    if (bulkContext && menu) {
+        actions.push(
+            { icon: 'download', label: 'Download files', disabled: regularFileCount === 0, run: () => void downloadSelected() },
+            { icon: 'trash', label: 'Delete selected', run: () => setDialog({ kind: 'delete-selected' }) },
+            { icon: 'close', label: 'Clear selection', run: clearSelection },
+        );
+    } else if (menu?.entry) {
         const entry = menu.entry;
         if (entry.kind === 'dir' || entry.kind === 'symlink') actions.push({ icon: 'folder', label: 'Open', run: () => openEntry(entry) });
         if (canPreview(entry)) actions.push({ icon: 'preview', label: 'Preview', run: () => openEntry(entry) });
-        else if (entry.kind === 'file' && entry.size <= EDIT_MAX) actions.push({ icon: 'edit', label: 'Edit', run: () => openEntry(entry) });
+        else if (entry.kind === 'file' && entry.size <= EDIT_MAX && !isArchive(entry)) actions.push({ icon: 'edit', label: 'Edit', run: () => openEntry(entry) });
         if (entry.kind === 'file' || entry.kind === 'symlink') actions.push({ icon: 'download', label: 'Download', run: () => void downloadEntry(entry) });
+        if (isArchive(entry)) {
+            actions.push(
+                { icon: 'extract', label: 'Extract here', run: () => void extractArchive(entry) },
+                { icon: 'extract', label: 'Extract to…', run: () => setDialog({ kind: 'extract', entry }) },
+            );
+        }
         actions.push(
             { icon: 'copy', label: 'Copy path', run: () => void copyText(entry.path).then(ok => ok ? setNotice('Path copied.') : setError('Could not copy the path.')) },
             { icon: 'edit', label: 'Rename', run: () => setDialog({ kind: 'rename', entry }) },
@@ -2665,24 +2949,62 @@ function FileManagerView({ s, onTerminal, onReconnect }: { s: TermSession; onTer
         );
     }
     const itemProps = (entry: FsEntry) => ({
-        'data-selected': selected === entry.path,
+        draggable: !locked,
+        'data-selected': selected.has(entry.path),
+        'data-dragging': dragPaths.has(entry.path),
         onClick: (e: ReactMouseEvent<HTMLElement>) => {
             e.stopPropagation();
-            if (!locked) { setSelected(entry.path); e.currentTarget.querySelector('button')?.focus({ preventScroll: true }); }
+            if (locked) return;
+            const multi = e.ctrlKey || e.metaKey;
+            if (e.shiftKey) {
+                e.preventDefault();
+                const to = entries.findIndex(x => x.path === entry.path);
+                const from = anchorRef.current === null ? -1 : entries.findIndex(x => x.path === anchorRef.current);
+                if (from === -1 || to === -1) {
+                    setSelected(new Set([entry.path]));
+                    anchorRef.current = entry.path;
+                } else {
+                    const paths = entries.slice(Math.min(from, to), Math.max(from, to) + 1).map(x => x.path);
+                    setSelected(prev => {
+                        if (!multi) return new Set(paths);
+                        const next = new Set(prev);
+                        for (const path of paths) next.add(path);
+                        return next;
+                    });
+                }
+            } else if (multi) {
+                setSelected(prev => { const next = new Set(prev); if (next.has(entry.path)) next.delete(entry.path); else next.add(entry.path); return next; });
+                anchorRef.current = entry.path;
+            } else {
+                setSelected(new Set([entry.path]));
+                anchorRef.current = entry.path;
+            }
+            e.currentTarget.querySelector('button')?.focus({ preventScroll: true });
         },
         onDoubleClick: () => openEntry(entry),
+        onMouseDown: (e: ReactMouseEvent<HTMLElement>) => {
+            const target = e.target instanceof Element ? e.target : null;
+            dragBlockRef.current = !!target?.closest('input, .rmt-more, [data-no-drag]');
+        },
         onContextMenu: (e: ReactMouseEvent<HTMLElement>) => {
             e.preventDefault(); e.stopPropagation();
             showMenu(entry, e.clientX, e.clientY, e.currentTarget.querySelector('button')!);
         },
+        onDragStart: (e: DragEvent<HTMLElement>) => startEntryDrag(entry, e),
+        onDragEnd: endEntryDrag,
     });
     const itemName = (entry: FsEntry) => (
-        <button type="button" className="rmt-fname" disabled={locked} title={entry.name} aria-pressed={selected === entry.path}
+        <button type="button" className="rmt-fname" disabled={locked} title={entry.name} aria-pressed={selected.has(entry.path)}
             onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); if (!e.repeat) openEntry(entry); } }}>
             <EntryIcon entry={entry} size={view === 'grid' ? 40 : 19} />
             <span className={view === 'grid' ? 'rmt-tile-name' : 'rmt-truncate'} style={{ fontWeight: entry.kind === 'dir' ? 600 : 400 }}>{entry.name}</span>
             {view === 'grid' && <span className="rmt-muted">{entry.kind === 'dir' ? 'Folder' : entry.kind === 'symlink' ? 'Symlink' : fmtSize(entry.size)}</span>}
         </button>
+    );
+    const checkbox = (entry: FsEntry, tile = false) => (
+        <input type="checkbox" className={`rmt-check${tile ? ' rmt-tile-check' : ''}`} checked={selected.has(entry.path)} disabled={locked}
+            aria-label={`Select ${entry.name}`} onClick={e => e.stopPropagation()} onDoubleClick={e => e.stopPropagation()}
+            onDragStart={e => e.preventDefault()} onChange={() => toggleEntry(entry)} />
     );
     const more = (entry: FsEntry) => (
         <button type="button" className="rmt-icon rmt-more" disabled={locked} aria-label={`Actions for ${entry.name}`} aria-expanded={menu?.entry === entry}
@@ -2701,8 +3023,8 @@ function FileManagerView({ s, onTerminal, onReconnect }: { s: TermSession; onTer
                     <span className="rmt-badge rmt-tone" style={tone(STATUS_COLOR[s.status])}>{STATUS_LABEL[s.status]}</span>
                 </div>
                 <div className="rmt-toolgroup">
-                    <button type="button" className="app-secondary-button" disabled={locked || !data?.parentPath} title="Parent folder" onClick={() => data?.parentPath && void load(data.parentPath)}><Icon name="up" /> Up</button>
-                    <button type="button" className="app-secondary-button" disabled={locked} title="Home folder" onClick={() => void load(s.fmHome || undefined)}><Icon name="home" /> Home</button>
+                    <button type="button" className={`app-secondary-button${data?.parentPath && dropTarget === data.parentPath ? ' rmt-drop-target' : ''}`} disabled={locked || !data?.parentPath} title="Parent folder" {...(data?.parentPath ? dropTargetProps(data.parentPath) : {})} onClick={() => data?.parentPath && void load(data.parentPath, { clearSelection: true })}><Icon name="up" /> Up</button>
+                    <button type="button" className="app-secondary-button" disabled={locked} title="Home folder" onClick={() => void load(s.fmHome || undefined, { clearSelection: true })}><Icon name="home" /> Home</button>
                     <button type="button" className="app-secondary-button" disabled={locked} onClick={refresh}><Icon name="refresh" /> Refresh</button>
                     <button type="button" className="app-secondary-button" disabled={locked || !data} onClick={() => setDialog({ kind: 'mkdir' })}><Icon name="newFolder" /> New folder</button>
                     <button type="button" className="app-secondary-button" disabled={locked || !data} onClick={() => fileRef.current?.click()}><Icon name="upload" /> {busy === 'upload' ? 'Uploading…' : 'Upload file'}</button>
@@ -2729,9 +3051,9 @@ function FileManagerView({ s, onTerminal, onReconnect }: { s: TermSession; onTer
                 {pathText === null ? (
                     <nav ref={crumbsRef} className="rmt-crumbs" aria-label="Path">
                         {cwd ? crumbsOf(cwd).map((c, i) => (
-                            <span key={c.path} style={{ display: 'inline-flex', alignItems: 'center' }}>
+                            <span key={c.path} className={c.path !== cwd && dropTarget === c.path ? 'rmt-drop-target' : ''} style={{ display: 'inline-flex', alignItems: 'center', borderRadius: 5 }} {...(c.path !== cwd && ready ? dropTargetProps(c.path) : {})}>
                                 {i > 1 ? <span className="rmt-muted" aria-hidden="true">/</span> : null}
-                                <button type="button" className="rmt-mono" disabled={locked} title={c.path} onClick={() => void load(c.path)} aria-current={c.path === cwd ? 'page' : undefined}>{c.label}</button>
+                                <button type="button" className="rmt-mono" disabled={locked} title={c.path} onClick={() => void load(c.path, { clearSelection: true })} aria-current={c.path === cwd ? 'page' : undefined}>{c.label}</button>
                             </span>
                         )) : <span className="rmt-muted rmt-mono" style={{ fontSize: 12 }}>{!ready ? 'Not connected' : loading ? 'Loading…' : 'No folder loaded'}</span>}
                     </nav>
@@ -2748,18 +3070,33 @@ function FileManagerView({ s, onTerminal, onReconnect }: { s: TermSession; onTer
                     </form>
                 )}
                 <button type="button" className="app-secondary-button" disabled={!ready} aria-pressed={pathText !== null} title="Type a path" onClick={() => setPathText(pathText === null ? cwd : null)}><Icon name={editingPath ? 'close' : 'edit'} /> {editingPath ? 'Cancel' : 'Path'}</button>
-                <input className="app-input" type="search" placeholder="Filter files…" aria-label="Filter current folder" value={filter} onChange={e => { setSelected(null); setFilter(e.target.value); }} />
+                <input className="app-input" type="search" placeholder="Filter files…" aria-label="Filter current folder" value={filter} onChange={e => { clearSelection(); setFilter(e.target.value); }} />
             </div>
+
+            {selected.size > 0 ? (
+                <div className="rmt-fm-bulk" role="toolbar" aria-label="Selection actions">
+                    <span>{selected.size} selected</span>
+                    <button type="button" className="app-secondary-button" disabled={locked || regularFileCount === 0} onClick={() => void downloadSelected()}><Icon name="download" /> Download files ({regularFileCount})</button>
+                    <button type="button" className="app-secondary-button rmt-danger" disabled={locked} onClick={() => setDialog({ kind: 'delete-selected' })}><Icon name="trash" /> Delete selected</button>
+                    <button type="button" className="app-secondary-button" onClick={clearSelection}><Icon name="close" /> Clear</button>
+                </div>
+            ) : null}
 
             {error ? <Note kind="error">{error}</Note> : null}
             {notice ? <Note kind="info">{notice}</Note> : null}
-            {busy && busy !== 'upload' && <span className="rmt-muted" role="status">{busy.startsWith('dl:') ? 'Downloading…' : busy === 'delete' ? 'Deleting…' : 'Opening file…'}</span>}
+            {busy && busy !== 'upload' && <span className="rmt-muted" role="status">{busyNote || (busy.startsWith('dl:') || busy === 'download' ? 'Downloading…' : busy === 'delete' ? 'Deleting…' : busy === 'move' ? 'Moving…' : busy === 'extract' ? 'Extracting…' : 'Opening file…')}</span>}
             {data?.truncated ? <Note kind="info">This folder is large — only the first entries are listed. Use the filter or open a sub-folder.</Note> : null}
 
             <div className={`app-panel rmt-fm-list${dragging ? ' rmt-drop-active' : ''}`}
-                onDragOver={e => { if ([...e.dataTransfer.types].includes('Files')) { e.preventDefault(); setDragging(!locked && !!data); } }}
-                onDragLeave={e => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragging(false); }}
-                onClick={() => setSelected(null)}
+                onDragOver={e => {
+                    if (Array.from(e.dataTransfer.types).includes(ENTRY_MIME)) return;
+                    if ([...e.dataTransfer.types].includes('Files')) { e.preventDefault(); setDragging(!locked && !!data); }
+                }}
+                onDragLeave={e => {
+                    if (Array.from(e.dataTransfer.types).includes(ENTRY_MIME)) return;
+                    if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragging(false);
+                }}
+                onClick={clearSelection}
                 onContextMenu={e => { e.preventDefault(); showMenu(null, e.clientX, e.clientY, e.currentTarget); }}
                 onDrop={onDrop} tabIndex={-1} aria-busy={loading || !!busy}>
                 <div className="rmt-fm-scroll" key={cwd}>
@@ -2782,8 +3119,9 @@ function FileManagerView({ s, onTerminal, onReconnect }: { s: TermSession; onTer
                     ) : view === 'grid' ? (
                         <div className="rmt-grid">
                             {entries.map(entry => (
-                                <div key={entry.path} className="rmt-tile" {...itemProps(entry)}>
-                                    {itemName(entry)}{more(entry)}
+                                <div key={entry.path} className={`rmt-tile${entry.kind === 'dir' && dropTarget === entry.path ? ' rmt-drop-target' : ''}`}
+                                    {...itemProps(entry)} {...(entry.kind === 'dir' ? dropTargetProps(entry.path) : {})}>
+                                    {checkbox(entry, true)}{itemName(entry)}{more(entry)}
                                 </div>
                             ))}
                         </div>
@@ -2791,6 +3129,9 @@ function FileManagerView({ s, onTerminal, onReconnect }: { s: TermSession; onTer
                         <table className="rmt-ftable">
                             <thead>
                                 <tr>
+                                    <th className="rmt-fc-check"><input ref={selectAllRef} type="checkbox" className="rmt-check" checked={allSelected}
+                                        disabled={locked || entries.length === 0} aria-label="Select all visible entries"
+                                        onClick={e => e.stopPropagation()} onChange={toggleAll} /></th>
                                     {sortHeader('name', 'Name')}{sortHeader('size', 'Size', 'rmt-fc-size')}
                                     <th className="rmt-fc-perm">Permissions</th>
                                     {sortHeader('mtime', 'Modified', 'rmt-fc-time')}
@@ -2799,7 +3140,9 @@ function FileManagerView({ s, onTerminal, onReconnect }: { s: TermSession; onTer
                             </thead>
                             <tbody>
                                 {entries.map(entry => (
-                                    <tr key={entry.path} {...itemProps(entry)}>
+                                    <tr key={entry.path} className={entry.kind === 'dir' && dropTarget === entry.path ? 'rmt-drop-target' : ''}
+                                        {...itemProps(entry)} {...(entry.kind === 'dir' ? dropTargetProps(entry.path) : {})}>
+                                        <td className="rmt-fc-check">{checkbox(entry)}</td>
                                         <td>{itemName(entry)}</td>
                                         <td className="rmt-fc-size rmt-mono">{entry.kind === 'dir' ? '—' : fmtSize(entry.size)}</td>
                                         <td className="rmt-fc-perm rmt-mono">{permsOf(entry)}</td>
@@ -2836,6 +3179,14 @@ function FileManagerView({ s, onTerminal, onReconnect }: { s: TermSession; onTer
                         setDialog(null); await load(data.path);
                     }} />
             ) : null}
+            {dialog?.kind === 'extract' && data ? (
+                <NamePrompt title="Extract archive" label="Destination folder" initial={archiveBaseName(dialog.entry.name)} confirm="Extract"
+                    onClose={() => setDialog(null)} onSubmit={async name => {
+                        const entry = dialog.entry;
+                        setDialog(null);
+                        await extractArchive(entry, name);
+                    }} />
+            ) : null}
             {dialog?.kind === 'delete' && data ? (
                 <Modal title="Confirm delete" onClose={() => setDialog(null)} width={440}>
                     <p style={{ margin: 0, overflowWrap: 'anywhere' }}>Delete {dialog.entry.kind === 'dir' ? 'folder' : 'file'} <strong className="rmt-mono">{dialog.entry.path}</strong>?{dialog.entry.kind === 'dir' ? ' Only empty folders can be deleted.' : ''} This cannot be undone.</p>
@@ -2846,6 +3197,21 @@ function FileManagerView({ s, onTerminal, onReconnect }: { s: TermSession; onTer
                             void guard(() => sftpPost(sid!, 'delete', { path: entry.path, kind: entry.kind === 'dir' ? 'dir' : 'file' }))
                                 .then(() => { setNotice(`Deleted ${entry.name}.`); return load(data.path); }).catch(fail).finally(() => setBusy(''));
                         }}>Delete</button>
+                    </div>
+                </Modal>
+            ) : null}
+            {dialog?.kind === 'delete-selected' && data ? (
+                <Modal title="Confirm delete" onClose={() => setDialog(null)} width={460}>
+                    <p style={{ margin: 0 }}>Delete <strong>{selectedEntries.length}</strong> selected item{selectedEntries.length === 1 ? '' : 's'}? This cannot be undone.</p>
+                    <ul className="rmt-mono" style={{ margin: '8px 0 0', paddingLeft: 18, fontSize: 12 }}>
+                        {selectedEntries.slice(0, 3).map(entry => <li key={entry.path} style={{ overflowWrap: 'anywhere' }}>{entry.name}</li>)}
+                    </ul>
+                    {selectedEntries.length > 3 ? <p className="rmt-muted" style={{ margin: '4px 0 0', fontSize: 12 }}>and {selectedEntries.length - 3} more</p> : null}
+                    {selectedEntries.some(entry => entry.kind === 'dir') ? <p className="rmt-muted" style={{ margin: '8px 0 0', fontSize: 12 }}>Selected folders are only deleted when they are empty.</p> : null}
+                    <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+                        <button type="button" className="app-secondary-button" data-cancel onClick={() => setDialog(null)}>Cancel</button>
+                        <button type="button" className="app-primary-button" style={{ background: '#dc2626' }} disabled={locked || selectedEntries.length === 0}
+                            onClick={() => void deleteSelected()}>Delete</button>
                     </div>
                 </Modal>
             ) : null}
