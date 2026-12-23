@@ -11,7 +11,7 @@
  * UI only ever learns `hasSecret`.
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react';
-import type { ClipboardEvent as ReactClipboardEvent, CSSProperties, DragEvent, FormEvent, KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent, ReactNode } from 'react';
+import type { ClipboardEvent as ReactClipboardEvent, CSSProperties, DragEvent, FormEvent, KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent, ReactNode } from 'react';
 
 /* -------------------------------------------------------------------------- */
 /* Shapes + constants                                                         */
@@ -292,17 +292,24 @@ const CSS = `
  .rmt-fm-path{grid-template-columns:minmax(0,1fr) auto}
  .rmt-fm-path>input{grid-column:1/-1}
 }
-.rmt-fm-path>.app-secondary-button{min-height:33px;font-size:12px;padding:5px 10px;border-radius:8px}
+.rmt-path-actions{display:flex;align-items:center;gap:5px;min-width:0}
+.rmt-path-actions>.app-secondary-button{min-height:33px;font-size:12px;padding:5px 10px;border-radius:8px;display:inline-flex;align-items:center;gap:5px}
+.rmt-path-actions>.app-secondary-button[aria-pressed=true]{color:var(--rmt-accent);border-color:color-mix(in srgb,var(--rmt-accent) 45%,transparent)}
 .rmt-fm-bulk{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:7px 10px;border:1px solid var(--rmt-line);border-radius:9px;background:var(--rmt-soft);font-size:12px}
 .rmt-fm-bulk>span{margin-right:auto;font-weight:650}
 .rmt-fm-bulk button{min-height:30px;font-size:12px;padding:4px 9px;border-radius:8px}
+.rmt-fm-footer{height:44px;flex:0 0 44px;display:flex;align-items:center;min-width:0}
+.rmt-fm-footer .rmt-fm-bulk{width:100%;box-sizing:border-box;flex-wrap:nowrap;min-width:0;overflow-x:auto;scrollbar-width:thin}
 .rmt-crumbs{display:flex;align-items:center;overflow-x:auto;scrollbar-width:thin;gap:1px;height:36px;border:1px solid var(--rmt-line);border-radius:8px;padding:2px 6px;min-height:33px}
 .rmt-crumbs>span{flex:none;max-width:100%}
 .rmt .rmt-crumbs button{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;background:transparent;border:0;color:inherit;padding:2px 5px;border-radius:5px;font-size:12px}
 .rmt-crumbs button:hover{background:var(--rmt-soft);color:var(--rmt-accent)}
 .rmt-crumbs button[aria-current=page]{color:var(--rmt-accent);background:#3b82f613;font-weight:700}
 .rmt-fm-list{position:relative;padding:0;overflow:hidden;min-height:220px}
+.rmt-marquee{position:absolute;pointer-events:none;z-index:1;box-sizing:border-box;border:1px solid var(--rmt-accent);background:#3b82f624;border-radius:2px}
 .rmt-fm-scroll{min-height:220px;overflow:auto;max-height:max(220px,calc(100dvh - 330px));scrollbar-width:thin}
+.rmt-fm-scroll[data-marquee=true]{user-select:none}
+.rmt-fm-scroll[data-view=list]{padding-inline:10px}
 .rmt-fm-list.rmt-drop-active{border-color:#3b82f6;background:#3b82f60f}
 .rmt-fm-drop{position:absolute;inset:4px;z-index:2;display:flex;align-items:center;justify-content:center;text-align:center;padding:16px;background:color-mix(in srgb,var(--rmt-surface) 90%,transparent);backdrop-filter:blur(3px);color:var(--rmt-accent);font-weight:650;pointer-events:none;border:2px dashed #3b82f6;border-radius:9px}
 .rmt-ftable{width:100%;border-collapse:collapse;font-size:13px;table-layout:fixed;text-align:left}
@@ -335,6 +342,17 @@ const CSS = `
 .rmt-view button:hover,.rmt-view button[aria-pressed=true]{color:var(--rmt-accent);background:var(--rmt-surface);box-shadow:0 1px 3px #0206171a}
 .rmt-file-menu{z-index:1000;max-height:calc(100dvh - 16px)}
 .rmt-file-menu button{width:100%;gap:10px;color:inherit}
+.rmt-bookmarks-menu{width:min(320px,calc(100vw - 16px));max-width:320px;max-height:280px;overflow-y:auto;z-index:1000}
+.rmt-bookmarks-menu:not(.rmt-file-menu) button:last-child{border-top:0;color:inherit}
+.rmt-bm-head{padding:4px 8px;font-size:11px;font-weight:650;color:var(--rmt-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rmt-bm-item{display:flex;align-items:center;gap:2px;min-width:0}
+.rmt-bookmarks-menu .rmt-bm-main{flex:1;min-width:0;display:flex;align-items:center;gap:8px;padding:5px 8px;border:0;background:transparent;text-align:left}
+.rmt-bm-text{display:flex;flex-direction:column;min-width:0;gap:1px}
+.rmt-bm-name{font-size:12px;font-weight:600;color:inherit;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rmt-bm-path{font-size:11px;color:var(--rmt-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rmt-bookmarks-menu .rmt-bm-remove{flex:none;min-height:28px;min-width:28px;padding:2px 6px;border:0;background:transparent;color:var(--rmt-muted)}
+.rmt-bookmarks-menu .rmt-bm-remove:hover{color:var(--rmt-danger);background:var(--rmt-soft)}
+.rmt-bm-empty{margin:0;padding:10px 8px;font-size:12px}
 .rmt-fname{display:flex;align-items:center;gap:8px;width:100%;background:transparent;border:0;color:inherit;font-size:13px;text-align:left;padding:2px 0}
 .rmt-entry-icon{display:inline-flex;flex:none;color:var(--rmt-muted)}
 .rmt-entry-icon[data-type=folder]{color:#d99a24;fill:#eab30824}
@@ -485,6 +503,7 @@ const CSS = `
 .rmt-stab .rmt-mode{flex:none;font-size:11px;font-weight:600}
 .rmt-stab .rmt-stab-main{display:flex;align-items:center;gap:6px;min-width:0;background:transparent;border:0;color:inherit;font-size:13px;padding:3px 2px;white-space:nowrap}
 .rmt-stab .rmt-stab-main span.rmt-stab-name{overflow:hidden;text-overflow:ellipsis;font-weight:600}
+.rmt-stab .rmt-stab-ord{flex:none;font-weight:600;white-space:nowrap}
 .rmt-stab .rmt-stab-sub{color:var(--rmt-muted);font-size:11px;overflow:hidden;text-overflow:ellipsis;max-width:76px;flex-shrink:4}
 .rmt-pulse{animation:rmt-pulse 1s ease-in-out infinite}
 @keyframes rmt-pulse{50%{opacity:.35}}
@@ -1477,8 +1496,11 @@ const unclaimSid = (sid: string, key: string) => {
 };
 const cleanLine = (t: string) => t.replace(/[\x00-\x1f\x7f]/g, ' ').slice(0, 200);
 
+const liveSessions = new Set<TermSession>();
+
 class TermSession {
     readonly key: string;
+    readonly ordinal: number;
     readonly term: Term;
     /** File Manager state that survives view switches. */
     fmPath = ''; fmHome = '';
@@ -1499,6 +1521,8 @@ class TermSession {
 
     constructor(readonly host: Host, readonly notify: () => void, readonly mode: 'ssh' | 'sftp' = 'ssh') {
         this.key = `${mode}-${++sessionSeq}`;
+        this.ordinal = 1 + [...liveSessions].reduce((max, s) => (s.host.id === host.id && s.mode === mode ? Math.max(max, s.ordinal) : max), 0);
+        liveSessions.add(this);
         this.term = new Term(lastCols, lastRows);
         const user = effectiveUser(host);
         this.target = `${user ? `${user}@` : ''}${bare(host.hostname)}:${host.port}`;
@@ -1669,6 +1693,7 @@ class TermSession {
         this.notify();
     }
     dispose() {
+        liveSessions.delete(this);
         this.gen++; this.release(); this.handle = null; this.pending = null; window.clearTimeout(this.noticeTimer);
         if (this.raf) { cancelAnimationFrame(this.raf); this.raf = 0; }
     }
@@ -2224,6 +2249,36 @@ const crumbsOf = (path: string) => {
     for (const part of path.split('/').filter(Boolean)) { acc += `/${part}`; out.push({ label: part, path: acc }); }
     return out;
 };
+const bookmarkKey = (hostId: string) => `rmt_fm_bookmarks_v1:${hostId}`;
+const canonicalBookmarkPath = (value: string) => {
+    const parts: string[] = [];
+    for (const part of value.trim().split('/')) {
+        if (!part || part === '.') continue;
+        if (part === '..') parts.pop(); else parts.push(part);
+    }
+    return `/${parts.join('/')}`;
+};
+const readBookmarks = (hostId: string): string[] => {
+    try {
+        const raw = localStorage.getItem(bookmarkKey(hostId));
+        if (!raw) return [];
+        const parsed: unknown = JSON.parse(raw);
+        if (!Array.isArray(parsed)) return [];
+        const seen = new Set<string>();
+        const out: string[] = [];
+        for (const item of parsed) {
+            if (typeof item !== 'string' || !item.trim()) continue;
+            const path = canonicalBookmarkPath(item);
+            if (!seen.has(path)) { seen.add(path); out.push(path); }
+        }
+        return out;
+    } catch { return []; }
+};
+const writeBookmarks = (hostId: string, paths: string[]) => {
+    const unique = [...new Set(paths.filter(path => path.trim()).map(canonicalBookmarkPath))];
+    try { localStorage.setItem(bookmarkKey(hostId), JSON.stringify(unique)); } catch { /* Storage is optional. */ }
+    try { window.dispatchEvent(new CustomEvent('rmt-bookmarks-changed', { detail: { hostId } })); } catch { /* Event is optional. */ }
+};
 const iconPaths = {
     arrowUp: 'M12 20V4m-7 7 7-7 7 7',
     arrowDown: 'M12 4v16m-7-7 7 7 7-7',
@@ -2254,13 +2309,15 @@ const iconPaths = {
     grid: 'M3 3h7v7H3ZM14 3h7v7h-7ZM3 14h7v7H3ZM14 14h7v7h-7Z',
     list: 'M4 5h.5M4 12h.5M4 19h.5M9 5h12M9 12h12M9 19h12',
     sidebar: 'M3 4h18v16H3ZM9 4v16',
-    right: 'm9 6 6 6-6 6', down: 'm6 9 6 6 6-6',
+    right: 'm9 6 6 6-6 6', down: 'm6 9 6 6 6-6', chevronDown: 'm6 9 6 6 6-6',
+    star: 'M12 3l2.7 5.5 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 3.8 1-6.1L3.2 9.4l6.1-.9Z',
+    starFilled: 'M12 3l2.7 5.5 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 3.8 1-6.1L3.2 9.4l6.1-.9Z',
     plus: 'M12 5v14M5 12h14',
 };
 type IconName = keyof typeof iconPaths;
 function Icon({ name, size = 16 }: { name: IconName; size?: number }) {
     return <svg className="rmt-svg" aria-hidden="true" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-        <path d={iconPaths[name]} />
+        <path d={iconPaths[name]} fill={name === 'starFilled' ? 'currentColor' : undefined} />
     </svg>;
 }
 
@@ -2495,6 +2552,12 @@ function MediaPreview({ sid, entry, onDownload }: { sid: string; entry: FsEntry;
     </>;
 }
 
+type MarqueeDrag = {
+    pointerId: number; originX: number; originY: number; lastX: number; lastY: number;
+    additive: boolean; initial: Set<string>; active: boolean; raf: number;
+    scrollEl: HTMLElement; cleanup: () => void;
+};
+
 function FileManagerView({ s, onTerminal, onReconnect }: { s: TermSession; onTerminal: (host: Host) => void; onReconnect: ReconnectFn }) {
     const sid = s.sessionId;
     const ready = s.status === 'connected' && sid !== null;
@@ -2519,6 +2582,16 @@ function FileManagerView({ s, onTerminal, onReconnect }: { s: TermSession; onTer
     const [selected, setSelected] = useState<Set<string>>(() => new Set());
     const anchorRef = useRef<string | null>(null);
     const selectAllRef = useRef<HTMLInputElement>(null);
+    const scrollRef = useRef<HTMLDivElement>(null);
+    const listRef = useRef<HTMLDivElement>(null);
+    const marqueeRef = useRef<MarqueeDrag | null>(null);
+    const suppressNextClearClickRef = useRef(false);
+    const suppressTimerRef = useRef(0);
+    const [marqueeRect, setMarqueeRect] = useState<{ left: number; top: number; width: number; height: number } | null>(null);
+    const [bookmarks, setBookmarks] = useState<string[]>(() => readBookmarks(s.host.id));
+    const [bookmarksOpen, setBookmarksOpen] = useState(false);
+    const bookmarksBtnRef = useRef<HTMLButtonElement>(null);
+    const bookmarksMenuRef = useRef<HTMLDivElement>(null);
     const dragEntriesRef = useRef<FsEntry[]>([]);
     const dragBlockRef = useRef(false);
     const [dragPaths, setDragPaths] = useState<Set<string>>(() => new Set());
@@ -2556,6 +2629,21 @@ function FileManagerView({ s, onTerminal, onReconnect }: { s: TermSession; onTer
     const clearSelection = useCallback(() => {
         setSelected(prev => prev.size ? new Set() : prev);
         anchorRef.current = null;
+    }, []);
+    const endMarquee = useCallback((options?: { restore?: boolean; suppressClick?: boolean }) => {
+        const drag = marqueeRef.current;
+        if (!drag) return;
+        marqueeRef.current = null;
+        drag.cleanup();
+        if (drag.raf) { cancelAnimationFrame(drag.raf); drag.raf = 0; }
+        try { if (drag.scrollEl.hasPointerCapture(drag.pointerId)) drag.scrollEl.releasePointerCapture(drag.pointerId); } catch { /* ignore */ }
+        setMarqueeRect(null);
+        if (options?.restore) setSelected(new Set(drag.initial));
+        if (options?.suppressClick && drag.active) {
+            suppressNextClearClickRef.current = true;
+            window.clearTimeout(suppressTimerRef.current);
+            suppressTimerRef.current = window.setTimeout(() => { suppressNextClearClickRef.current = false; }, 150);
+        }
     }, []);
 
     const guard = useCallback(async <T,>(work: () => Promise<T>): Promise<T> => {
@@ -2605,6 +2693,54 @@ function FileManagerView({ s, onTerminal, onReconnect }: { s: TermSession; onTer
         return () => { reqRef.current++; };
     }, [ready, sid, load, s]);
     useEffect(() => { if (!notice) return undefined; const t = setTimeout(() => setNotice(''), 3500); return () => clearTimeout(t); }, [notice]);
+    useEffect(() => {
+        const sync = () => setBookmarks(readBookmarks(s.host.id));
+        sync();
+        const onStorage = (event: StorageEvent) => { if (event.key === bookmarkKey(s.host.id)) sync(); };
+        window.addEventListener('rmt-bookmarks-changed', sync);
+        window.addEventListener('storage', onStorage);
+        return () => {
+            window.removeEventListener('rmt-bookmarks-changed', sync);
+            window.removeEventListener('storage', onStorage);
+        };
+    }, [s.host.id]);
+    useLayoutEffect(() => {
+        const panel = bookmarksMenuRef.current;
+        const anchor = bookmarksBtnRef.current;
+        if (!bookmarksOpen || !panel || !anchor) return undefined;
+        panel.showPopover();
+        const place = () => {
+            const rect = anchor.getBoundingClientRect();
+            const left = Math.max(8, Math.min(rect.right - panel.offsetWidth, window.innerWidth - panel.offsetWidth - 8));
+            const below = rect.bottom + 5;
+            const top = below + panel.offsetHeight <= window.innerHeight - 8 ? below : rect.top - panel.offsetHeight - 5;
+            panel.style.left = left + 'px';
+            panel.style.top = Math.max(8, top) + 'px';
+        };
+        place();
+        panel.querySelector('button')?.focus({ preventScroll: true });
+        const dismiss = (event: Event) => {
+            if (event.target instanceof Node && (panel.contains(event.target) || anchor.contains(event.target))) return;
+            setBookmarksOpen(false);
+        };
+        const escape = (event: KeyboardEvent) => {
+            if (event.key !== 'Escape') return;
+            event.preventDefault();
+            anchor.focus({ preventScroll: true });
+            setBookmarksOpen(false);
+        };
+        const listeners = new AbortController();
+        const options = { capture: true, signal: listeners.signal };
+        window.addEventListener('pointerdown', dismiss, options);
+        window.addEventListener('focusin', dismiss, options);
+        window.addEventListener('scroll', dismiss, options);
+        window.addEventListener('resize', place, options);
+        window.addEventListener('keydown', escape, options);
+        return () => {
+            listeners.abort();
+            if (panel.matches(':popover-open')) panel.hidePopover();
+        };
+    }, [bookmarksOpen]);
 
     const entries = useMemo(() => {
         const needle = filter.trim().toLowerCase();
@@ -2646,12 +2782,27 @@ function FileManagerView({ s, onTerminal, onReconnect }: { s: TermSession; onTer
     const previewIndex = previewPath === null ? -1 : gallery.findIndex(entry => entry.path === previewPath);
 
     const cwd = data?.path ?? '';
+    const cwdBookmark = cwd ? canonicalBookmarkPath(cwd) : '';
+    const isBookmarked = !!cwdBookmark && bookmarks.includes(cwdBookmark);
+    const toggleBookmark = () => {
+        if (!cwdBookmark || locked) return;
+        const next = isBookmarked ? bookmarks.filter(path => path !== cwdBookmark) : [...bookmarks, cwdBookmark];
+        setBookmarks(next);
+        writeBookmarks(s.host.id, next);
+    };
+    const removeBookmark = (path: string) => {
+        const next = bookmarks.filter(item => item !== path);
+        setBookmarks(next);
+        writeBookmarks(s.host.id, next);
+    };
     const crumbsRef = useRef<HTMLElement>(null);
     const editingPath = pathText !== null;
     useLayoutEffect(() => {
         const nav = crumbsRef.current;
         if (nav) nav.scrollLeft = nav.scrollWidth;
     }, [cwd, editingPath]);
+    useEffect(() => () => { endMarquee(); }, [cwd, view, endMarquee]);
+    useEffect(() => () => { window.clearTimeout(suppressTimerRef.current); }, []);
     const refresh = () => void load(cwd || undefined, { clearSelection: true });
 
     const upload = async (files: File[]) => {
@@ -2950,6 +3101,7 @@ function FileManagerView({ s, onTerminal, onReconnect }: { s: TermSession; onTer
     }
     const itemProps = (entry: FsEntry) => ({
         draggable: !locked,
+        'data-entry-path': entry.path,
         'data-selected': selected.has(entry.path),
         'data-dragging': dragPaths.has(entry.path),
         onClick: (e: ReactMouseEvent<HTMLElement>) => {
@@ -3014,6 +3166,80 @@ function FileManagerView({ s, onTerminal, onReconnect }: { s: TermSession; onTer
                 showMenu(entry, rect.left, rect.bottom, e.currentTarget);
             }}><Icon name="more" size={19} /></button>
     );
+    const onScrollPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+        if (locked || e.button !== 0 || (e.pointerType !== 'mouse' && e.pointerType !== 'pen')) return;
+        const scrollEl = scrollRef.current;
+        if (!scrollEl) return;
+        const target = e.target instanceof Element ? e.target : null;
+        if (target?.closest('[data-entry-path], thead, th, button, input, a, select, textarea, [contenteditable]')) return;
+        const bounds = scrollEl.getBoundingClientRect();
+        if (e.clientX >= bounds.left + scrollEl.clientWidth || e.clientY >= bounds.top + scrollEl.clientHeight) return;
+        endMarquee();
+        const initial = new Set(selected);
+        const drag: MarqueeDrag = {
+            pointerId: e.pointerId, originX: e.clientX, originY: e.clientY, lastX: e.clientX, lastY: e.clientY,
+            additive: e.shiftKey || e.ctrlKey || e.metaKey, initial, active: false, raf: 0, scrollEl, cleanup: () => undefined,
+        };
+        const compute = () => {
+            drag.raf = 0;
+            if (marqueeRef.current !== drag) return;
+            const scrollRect = drag.scrollEl.getBoundingClientRect();
+            const left = Math.max(scrollRect.left, Math.min(drag.originX, drag.lastX));
+            const right = Math.min(scrollRect.left + drag.scrollEl.clientWidth, Math.max(drag.originX, drag.lastX));
+            const top = Math.max(scrollRect.top, Math.min(drag.originY, drag.lastY));
+            const bottom = Math.min(scrollRect.top + drag.scrollEl.clientHeight, Math.max(drag.originY, drag.lastY));
+            const width = Math.max(0, right - left);
+            const height = Math.max(0, bottom - top);
+            const listEl = listRef.current;
+            if (listEl) {
+                const listRect = listEl.getBoundingClientRect();
+                setMarqueeRect({ left: left - listRect.left, top: top - listRect.top, width, height });
+            }
+            const hits = new Set<string>();
+            if (width > 0 && height > 0) {
+                drag.scrollEl.querySelectorAll<HTMLElement>('[data-entry-path]').forEach(el => {
+                    const rect = el.getBoundingClientRect();
+                    if (rect.right > left && rect.left < right && rect.bottom > top && rect.top < bottom) {
+                        const path = el.dataset.entryPath;
+                        if (path) hits.add(path);
+                    }
+                });
+            }
+            setSelected(drag.additive ? new Set([...drag.initial, ...hits]) : hits);
+        };
+        const schedule = () => { if (!drag.raf) drag.raf = requestAnimationFrame(compute); };
+        const onMove = (ev: PointerEvent) => {
+            if (ev.pointerId !== drag.pointerId) return;
+            drag.lastX = ev.clientX; drag.lastY = ev.clientY;
+            if (!drag.active) {
+                if (Math.hypot(ev.clientX - drag.originX, ev.clientY - drag.originY) < 5) return;
+                drag.active = true;
+                try { drag.scrollEl.setPointerCapture(ev.pointerId); } catch { /* ignore */ }
+            }
+            ev.preventDefault();
+            schedule();
+        };
+        const finish = (ev: PointerEvent) => {
+            if (ev.pointerId !== drag.pointerId) return;
+            endMarquee({ suppressClick: true });
+        };
+        const onKey = (ev: KeyboardEvent) => {
+            if (ev.key !== 'Escape' || !drag.active) return;
+            ev.preventDefault();
+            endMarquee({ restore: true, suppressClick: true });
+        };
+        window.addEventListener('pointermove', onMove);
+        window.addEventListener('pointerup', finish);
+        window.addEventListener('pointercancel', finish);
+        window.addEventListener('keydown', onKey, true);
+        drag.cleanup = () => {
+            window.removeEventListener('pointermove', onMove);
+            window.removeEventListener('pointerup', finish);
+            window.removeEventListener('pointercancel', finish);
+            window.removeEventListener('keydown', onKey, true);
+        };
+        marqueeRef.current = drag;
+    };
 
     return (
         <div className="rmt-fm">
@@ -3069,25 +3295,24 @@ function FileManagerView({ s, onTerminal, onReconnect }: { s: TermSession; onTer
                         <button className="app-secondary-button" type="submit" disabled={locked}>Go</button>
                     </form>
                 )}
-                <button type="button" className="app-secondary-button" disabled={!ready} aria-pressed={pathText !== null} title="Type a path" onClick={() => setPathText(pathText === null ? cwd : null)}><Icon name={editingPath ? 'close' : 'edit'} /> {editingPath ? 'Cancel' : 'Path'}</button>
+                <div className="rmt-path-actions">
+                    <button type="button" className="app-secondary-button" disabled={!ready} aria-pressed={pathText !== null} title="Type a path" onClick={() => setPathText(pathText === null ? cwd : null)}><Icon name={editingPath ? 'close' : 'edit'} /> {editingPath ? 'Cancel' : 'Path'}</button>
+                    <button type="button" className="app-secondary-button" disabled={!cwd || locked} aria-pressed={isBookmarked}
+                        aria-label={isBookmarked ? 'Remove bookmark for current folder' : 'Bookmark current folder'}
+                        title={isBookmarked ? 'Remove bookmark' : 'Bookmark this folder'}
+                        onClick={toggleBookmark}><Icon name={isBookmarked ? 'starFilled' : 'star'} /></button>
+                    <button ref={bookmarksBtnRef} type="button" className="app-secondary-button" disabled={locked} aria-haspopup="true" aria-expanded={bookmarksOpen}
+                        aria-label={`Bookmarks for ${s.host.name}`} title="Bookmarks" onClick={() => setBookmarksOpen(open => !open)}><Icon name="chevronDown" /></button>
+                </div>
                 <input className="app-input" type="search" placeholder="Filter files…" aria-label="Filter current folder" value={filter} onChange={e => { clearSelection(); setFilter(e.target.value); }} />
             </div>
-
-            {selected.size > 0 ? (
-                <div className="rmt-fm-bulk" role="toolbar" aria-label="Selection actions">
-                    <span>{selected.size} selected</span>
-                    <button type="button" className="app-secondary-button" disabled={locked || regularFileCount === 0} onClick={() => void downloadSelected()}><Icon name="download" /> Download files ({regularFileCount})</button>
-                    <button type="button" className="app-secondary-button rmt-danger" disabled={locked} onClick={() => setDialog({ kind: 'delete-selected' })}><Icon name="trash" /> Delete selected</button>
-                    <button type="button" className="app-secondary-button" onClick={clearSelection}><Icon name="close" /> Clear</button>
-                </div>
-            ) : null}
 
             {error ? <Note kind="error">{error}</Note> : null}
             {notice ? <Note kind="info">{notice}</Note> : null}
             {busy && busy !== 'upload' && <span className="rmt-muted" role="status">{busyNote || (busy.startsWith('dl:') || busy === 'download' ? 'Downloading…' : busy === 'delete' ? 'Deleting…' : busy === 'move' ? 'Moving…' : busy === 'extract' ? 'Extracting…' : 'Opening file…')}</span>}
             {data?.truncated ? <Note kind="info">This folder is large — only the first entries are listed. Use the filter or open a sub-folder.</Note> : null}
 
-            <div className={`app-panel rmt-fm-list${dragging ? ' rmt-drop-active' : ''}`}
+            <div ref={listRef} className={`app-panel rmt-fm-list${dragging ? ' rmt-drop-active' : ''}`}
                 onDragOver={e => {
                     if (Array.from(e.dataTransfer.types).includes(ENTRY_MIME)) return;
                     if ([...e.dataTransfer.types].includes('Files')) { e.preventDefault(); setDragging(!locked && !!data); }
@@ -3096,10 +3321,17 @@ function FileManagerView({ s, onTerminal, onReconnect }: { s: TermSession; onTer
                     if (Array.from(e.dataTransfer.types).includes(ENTRY_MIME)) return;
                     if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragging(false);
                 }}
-                onClick={clearSelection}
+                onClick={() => {
+                    if (suppressNextClearClickRef.current) {
+                        suppressNextClearClickRef.current = false;
+                        window.clearTimeout(suppressTimerRef.current);
+                        return;
+                    }
+                    clearSelection();
+                }}
                 onContextMenu={e => { e.preventDefault(); showMenu(null, e.clientX, e.clientY, e.currentTarget); }}
                 onDrop={onDrop} tabIndex={-1} aria-busy={loading || !!busy}>
-                <div className="rmt-fm-scroll" key={cwd}>
+                <div ref={scrollRef} className="rmt-fm-scroll" data-view={view} data-marquee={marqueeRect ? 'true' : undefined} key={cwd} onPointerDown={onScrollPointerDown}>
                     {!ready ? (
                         <div className="rmt-empty" role={ended ? 'alert' : 'status'}>
                             {sessionMsg ? <strong>{sessionMsg}</strong> : null}
@@ -3159,9 +3391,41 @@ function FileManagerView({ s, onTerminal, onReconnect }: { s: TermSession; onTer
                         </table>
                     )}
                 </div>
+                {marqueeRect ? <div className="rmt-marquee" aria-hidden="true" style={{ left: marqueeRect.left, top: marqueeRect.top, width: marqueeRect.width, height: marqueeRect.height }} /> : null}
                 {dragging ? <div className="rmt-fm-drop" aria-hidden="true">Drop to upload to {cwd}</div> : null}
             </div>
-            <div className="rmt-muted" style={{ fontSize: 12 }}>{data ? `${data.entries.length} item${data.entries.length === 1 ? '' : 's'}` : ''}{data ? ' · ' : ''}Upload limit 25 MB · Edit limit 512 KiB</div>
+            <div className="rmt-fm-footer">
+                {selected.size > 0 ? (
+                    <div className="rmt-fm-bulk" role="toolbar" aria-label="Selection actions">
+                        <span>{selected.size} selected</span>
+                        <button type="button" className="app-secondary-button" disabled={locked || regularFileCount === 0} onClick={() => void downloadSelected()}><Icon name="download" /> Download files ({regularFileCount})</button>
+                        <button type="button" className="app-secondary-button rmt-danger" disabled={locked} onClick={() => setDialog({ kind: 'delete-selected' })}><Icon name="trash" /> Delete selected</button>
+                        <button type="button" className="app-secondary-button" onClick={clearSelection}><Icon name="close" /> Clear</button>
+                    </div>
+                ) : (
+                    <div className="rmt-muted" style={{ fontSize: 12 }}>{data ? `${data.entries.length} item${data.entries.length === 1 ? '' : 's'}` : ''}{data ? ' · ' : ''}Upload limit 25 MB · Edit limit 512 KiB</div>
+                )}
+            </div>
+
+            {bookmarksOpen ? (
+                <div ref={bookmarksMenuRef} popover="manual" className="rmt-hmenu rmt-bookmarks-menu" role="group" aria-label={`Bookmarks · ${s.host.name}`}>
+                    <div className="rmt-bm-head" title={`Bookmarks · ${s.host.name}`}>Bookmarks · {s.host.name}</div>
+                    {bookmarks.length === 0 ? (
+                        <p className="rmt-bm-empty rmt-muted">Star a folder to bookmark it.</p>
+                    ) : bookmarks.map(bookmark => (
+                        <div key={bookmark} className="rmt-bm-item">
+                            <button type="button" className="rmt-bm-main" title={bookmark} onClick={() => { setBookmarksOpen(false); void load(bookmark, { clearSelection: true }); }}>
+                                <span className="rmt-entry-icon" data-type="folder" aria-hidden="true"><Icon name="folder" size={16} /></span>
+                                <span className="rmt-bm-text">
+                                    <span className="rmt-bm-name">{bookmark === '/' ? '/' : bookmark.slice(bookmark.lastIndexOf('/') + 1) || bookmark}</span>
+                                    <span className="rmt-bm-path rmt-mono">{bookmark}</span>
+                                </span>
+                            </button>
+                            <button type="button" className="rmt-bm-remove" aria-label={`Remove bookmark ${bookmark}`} title="Remove bookmark" onClick={() => removeBookmark(bookmark)}>×</button>
+                        </div>
+                    ))}
+                </div>
+            ) : null}
 
             {menu && <FileActions menu={menu} actions={actions} close={closeMenu} />}
             {ready && sid && previewIndex >= 0 && <MediaPreviewModal key={sid} sid={sid} gallery={gallery} index={previewIndex}
@@ -3237,9 +3501,9 @@ type Toast = { kind: 'error' | 'info'; text: string } | null;
 
 const VIEWS: readonly (readonly [ViewId, string])[] = [['workspace', 'Workspace'], ['hosts', 'All Hosts'], ['snippets', 'Snippets'], ['credentials', 'Credentials'], ['audit', 'Audit']];
 
-function WorkspaceBar({ tabs, activeKey, view, sideOpen, onToggleSide, onSelect, onClose, onReconnect, onView }: {
+function WorkspaceBar({ tabs, activeKey, view, sideOpen, onToggleSide, onSelect, onClose, onReconnect, onNewSession, onView }: {
     tabs: TermSession[]; activeKey: string | null; view: ViewId; sideOpen: boolean; onToggleSide: () => void;
-    onSelect: (key: string) => void; onClose: (key: string) => void; onReconnect: ReconnectFn; onView: (view: ViewId) => void;
+    onSelect: (key: string) => void; onClose: (key: string) => void; onReconnect: ReconnectFn; onNewSession: (s: TermSession) => void; onView: (view: ViewId) => void;
 }) {
     const stripRef = useRef<HTMLDivElement>(null);
     useEffect(() => {
@@ -3260,19 +3524,25 @@ function WorkspaceBar({ tabs, activeKey, view, sideOpen, onToggleSide, onSelect,
         <div className="rmt-wsbar">
             {!sideOpen ? <button type="button" className="rmt-pill" aria-label="Show hosts sidebar" title="Show hosts sidebar" onClick={onToggleSide}><Icon name="sidebar" /> Hosts</button> : null}
             <div ref={stripRef} className="rmt-sess" role="tablist" aria-label="Open sessions">
-                {tabs.map(x => (
-                    <div key={x.key} className="rmt-stab" role="tab" aria-selected={view === 'workspace' && x.key === activeKey}>
-                        <button type="button" className="rmt-stab-main" onClick={() => onSelect(x.key)} title={`${x.mode === 'sftp' ? 'Files' : 'Terminal'} · ${x.target} · ${STATUS_LABEL[x.status]}${x.title ? ` · ${x.title}` : ''}`}>
-                            <span className="rmt-mode"><span aria-hidden="true"><Icon name={x.mode === 'sftp' ? 'folder' : 'terminal'} /></span> {x.mode === 'sftp' ? 'Files' : 'Terminal'}</span>
-                            <span className={`rmt-dot${x.status === 'connecting' || x.status === 'auth' ? ' rmt-pulse' : ''}`} style={{ background: STATUS_COLOR[x.status] }} />
-                            <span className="rmt-stab-name">{x.host.name}</span>
-                            <span className="rmt-sr">{STATUS_LABEL[x.status]}</span>
-                            {x.mode === 'ssh' && x.title ? <span className="rmt-stab-sub rmt-truncate">{x.title}</span> : null}
-                        </button>
-                        {x.status === 'exited' || x.status === 'error' ? <button type="button" className="rmt-icon" aria-label={`Reconnect ${x.host.name}`} title="Reconnect" onClick={() => onReconnect(x)}><Icon name="refresh" /></button> : null}
-                        <button type="button" className="rmt-icon" aria-label={`Close ${x.mode === 'sftp' ? 'files' : 'terminal'} ${x.host.name}`} title="Close tab" onClick={() => onClose(x.key)}><Icon name="close" /></button>
-                    </div>
-                ))}
+                {tabs.map(x => {
+                    const label = x.ordinal > 1 ? `${x.host.name} (${x.ordinal})` : x.host.name;
+                    const kind = x.mode === 'sftp' ? 'Files' : 'Terminal';
+                    return (
+                        <div key={x.key} className="rmt-stab" role="tab" aria-selected={view === 'workspace' && x.key === activeKey}>
+                            <button type="button" className="rmt-stab-main" onClick={() => onSelect(x.key)} title={`${kind} · ${label} · ${x.target} · ${STATUS_LABEL[x.status]}${x.title ? ` · ${x.title}` : ''}`}>
+                                <span className="rmt-mode"><span aria-hidden="true"><Icon name={x.mode === 'sftp' ? 'folder' : 'terminal'} /></span> {kind}</span>
+                                <span className={`rmt-dot${x.status === 'connecting' || x.status === 'auth' ? ' rmt-pulse' : ''}`} style={{ background: STATUS_COLOR[x.status] }} />
+                                <span className="rmt-stab-name">{x.host.name}</span>
+                                {x.ordinal > 1 ? <span className="rmt-stab-ord"> ({x.ordinal})</span> : null}
+                                <span className="rmt-sr">{STATUS_LABEL[x.status]}</span>
+                                {x.mode === 'ssh' && x.title ? <span className="rmt-stab-sub rmt-truncate">{x.title}</span> : null}
+                            </button>
+                            {x.status === 'exited' || x.status === 'error' ? <button type="button" className="rmt-icon" aria-label={`Reconnect ${label}`} title="Reconnect" onClick={() => onReconnect(x)}><Icon name="refresh" /></button> : null}
+                            <button type="button" className="rmt-icon" aria-label={`New ${kind} session for ${label}`} title={x.mode === 'sftp' ? 'New Files session' : 'New SSH session'} onClick={() => onNewSession(x)}><Icon name="plus" /></button>
+                            <button type="button" className="rmt-icon" aria-label={`Close ${x.mode === 'sftp' ? 'files' : 'terminal'} ${label}`} title="Close tab" onClick={() => onClose(x.key)}><Icon name="close" /></button>
+                        </div>
+                    );
+                })}
             </div>
             <div className="rmt-views" role="group" aria-label="Views">
                 {VIEWS.map(([id, label]) => (
@@ -3291,7 +3561,7 @@ function HostsSidebar({ hosts, folders, openHosts, activeHostId, busy, onCollaps
     onEditHost, onLaunch, onProbe, onPin, onCopyCli, onDeleteHost, onQuick, onSshConfig, onExportJson, onImport }: {
     hosts: Host[]; folders: Folder[]; openHosts: Map<string, { term: boolean; files: boolean }>; activeHostId: string | null; busy: string | null;
     onCollapse: () => void; onAddHost: (folderId: string) => void; onAddFolder: (parentId: string) => void; onEditFolder: (f: Folder) => void; onDeleteFolder: (f: Folder) => void;
-    onOpenHost: (h: Host) => void; onTerminal: (h: Host) => void; onFiles: (h: Host) => void;
+    onOpenHost: (h: Host) => void; onTerminal: (h: Host, forceNew?: boolean) => void; onFiles: (h: Host, forceNew?: boolean) => void;
     onEditHost: (h: Host) => void; onLaunch: (h: Host) => void; onProbe: (h: Host) => void; onPin: (h: Host) => void; onCopyCli: (h: Host) => void; onDeleteHost: (h: Host) => void;
     onQuick: () => void; onSshConfig: () => void; onExportJson: () => void; onImport: () => void;
 }) {
@@ -3400,6 +3670,12 @@ function HostsSidebar({ hosts, folders, openHosts, activeHostId, busy, onCollaps
                 </div>
                 {menuOpen ? (
                     <div ref={menuRef} popover="manual" className="rmt-hmenu" role="group" aria-label={`Actions for ${h.name}`}>
+                        {h.protocol === 'ssh' || h.protocol === 'sftp' ? (
+                            <>
+                                <button type="button" className="app-secondary-button" onClick={pick(host => onTerminal(host, true))}>New SSH</button>
+                                <button type="button" className="app-secondary-button" onClick={pick(host => onFiles(host, true))}>New Files</button>
+                            </>
+                        ) : null}
                         <button type="button" className="app-secondary-button" onClick={pick(onEditHost)}>Edit</button>
                         <button type="button" className="app-secondary-button" disabled={busy === `c:${h.id}`} onClick={pick(onLaunch)}>{h.protocol === 'ssh' ? 'Launch (OS SSH)' : h.protocol === 'rdp' ? 'Launch (.rdp)' : 'Launch'}</button>
                         <button type="button" className="app-secondary-button" disabled={busy === `p:${h.id}`} onClick={pick(onProbe)}>{busy === `p:${h.id}` ? 'Probing…' : 'Probe'}</button>
@@ -3621,7 +3897,14 @@ function RemotePage({ apiBase }: PageProps) {
         void s.connect();
     };
     /** Files tab: reuses a live Terminal tab's SSH session (no re-auth); otherwise opens its own `mode: 'sftp'` session. */
-    const openFiles = (host: Host, from?: TermSession) => {
+    const openFiles = (host: Host, from?: TermSession, forceNew = false) => {
+        if (forceNew) {
+            const s = new TermSession(host, bump, 'sftp');
+            if (from?.fmPath) s.fmPath = from.fmPath;
+            addTab(s);
+            void s.connect();
+            return;
+        }
         const list = tabsRef.current;
         const src = from ?? list.find(x => x.mode === 'ssh' && x.host.id === host.id && x.status === 'connected' && x.sessionId !== null);
         const live = src && src.status === 'connected' && src.sessionId !== null ? src : null;
@@ -3728,7 +4011,7 @@ function RemotePage({ apiBase }: PageProps) {
                     onAddHost={folderId => setModal({ kind: 'host', host: null, initial: emptyDraft(folderId) })}
                     onAddFolder={parentId => setModal({ kind: 'folder', folder: null, parentId })}
                     onEditFolder={folder => setModal({ kind: 'folder', folder })} onDeleteFolder={deleteFolder}
-                    onOpenHost={openHost} onTerminal={host => openTerminal(host)} onFiles={host => openFiles(host)}
+                    onOpenHost={openHost} onTerminal={(host, forceNew) => openTerminal(host, forceNew)} onFiles={(host, forceNew) => openFiles(host, undefined, forceNew)}
                     onEditHost={host => setModal({ kind: 'host', host, initial: draftFromHost(host) })}
                     onLaunch={host => void connect(host)} onProbe={host => void probe(host)} onPin={host => void togglePin(host)}
                     onCopyCli={copyCli} onDeleteHost={deleteHost}
@@ -3739,7 +4022,8 @@ function RemotePage({ apiBase }: PageProps) {
 
                 <section className="rmt-main" aria-label="Remote content">
                     <WorkspaceBar tabs={tabs} activeKey={activeTab?.key ?? null} view={view} sideOpen={sideOpen} onToggleSide={() => setSideOpen(true)}
-                        onSelect={focusTab} onClose={closeTab} onReconnect={reconnectTab} onView={setView} />
+                        onSelect={focusTab} onClose={closeTab} onReconnect={reconnectTab}
+                        onNewSession={s => (s.mode === 'sftp' ? openFiles(s.host, s, true) : openTerminal(s.host, true))} onView={setView} />
 
                     {loading && view !== 'workspace' ? <div className="app-panel" style={panelPad}>Loading…</div> : null}
 
