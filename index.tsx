@@ -217,6 +217,7 @@ const substitute = (command: string, values: Record<string, string>) =>
 /* -------------------------------------------------------------------------- */
 
 const CSS = `
+.app-page[data-plugin-page-host="plugin.remote"]{max-width:none}
 .rmt{--rmt-line:#94a3b838;--rmt-soft:#94a3b815;--rmt-muted:#526277;--rmt-accent:#1d4ed8;--rmt-danger:#b91c1c;--rmt-surface:#fff;min-width:0;max-width:100%;font-size:14px;line-height:1.5;overflow-wrap:anywhere;container:remote / inline-size}
 .dark .rmt{--rmt-muted:#a2b1c7;--rmt-accent:#93c5fd;--rmt-danger:#fda4af;--rmt-surface:#131820}
 .rmt *{box-sizing:border-box;min-width:0}
