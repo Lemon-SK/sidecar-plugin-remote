@@ -1827,10 +1827,32 @@ function TermView({ s, onOs, onCopyCli, onReconnect }: { s: TermSession; onOs: (
             if (cols !== t.cols || rows !== t.rows) { t.resize(cols, rows); s.notify(); paint(); }
             if (t.cols !== s.sentCols || t.rows !== s.sentRows) s.requestResize(t.cols, t.rows);
         };
+        let dragSelection: { anchor: { line: number; col: number }; focus: { line: number; col: number } } | null = null;
+        const rangeText = (anchor: { line: number; col: number }, focus: { line: number; col: number }): string => {
+            const fullLine = (line: number): Cell[] | undefined => line < t.sb.length ? t.sb[line] : t.grid[line - t.sb.length];
+            let a = anchor; let b = focus;
+            if (a.line > b.line || (a.line === b.line && a.col > b.col)) { const tmp = a; a = b; b = tmp; }
+            const text = (line: number, from: number, to: number) => {
+                const row = fullLine(line); if (!row) return '';
+                const lo = clampInt(from, 0, row.length); const hi = clampInt(to, lo, row.length);
+                return row.slice(lo, hi).map(c => c.c).join('').replace(/\s+$/, '');
+            };
+            if (a.line === b.line) return text(a.line, a.col, b.col);
+            const out = [text(a.line, a.col, t.cols)];
+            for (let line = a.line + 1; line < b.line; line++) out.push(text(line, 0, t.cols));
+            out.push(text(b.line, 0, b.col));
+            return out.join('\n');
+        };
         const handle: TermHandle = {
             paint, fit,
             focus: () => screen.focus({ preventScroll: true }),
-            selection: () => { const sel = window.getSelection(); return sel && sel.rangeCount > 0 && screen.contains(sel.anchorNode) ? sel.toString() : ''; },
+            selection: () => {
+                if (dragSelection) {
+                    const selected = rangeText(dragSelection.anchor, dragSelection.focus);
+                    if (selected) return selected;
+                }
+                const sel = window.getSelection(); return sel && sel.rangeCount > 0 && screen.contains(sel.anchorNode) ? sel.toString() : '';
+            },
         };
         s.handle = handle;
         const ro = new ResizeObserver(() => fit());
@@ -1843,15 +1865,139 @@ function TermView({ s, onOs, onCopyCli, onReconnect }: { s: TermSession; onOs: (
             else s.scrollBy(-dir * 3);
         };
         screen.addEventListener('wheel', wheel, { passive: false });
+
+        /* Drag-selection auto-scroll: scrolls history while the pointer is near/above the top or near/below the bottom edge. */
+        let dragging = false;
+        let dragAnchor: { line: number; col: number } | null = null;
+        let programmatic = false;
+        let pointerX = 0; let pointerY = 0;
+        let scrollRaf = 0; let selRaf = 0;
+        let scrollDir = 0; let scrollSpeed = 0; let lastTs = 0; let acc = 0;
+        const charWidth = () => { const w = probe.getBoundingClientRect().width / PROBE_LEN; return w > 1 ? w : 8; };
+        const pointAt = (clientX: number, clientY: number) => {
+            const rect = rowsEl.getBoundingClientRect();
+            const lh = rowsEl.clientHeight / Math.max(1, rowsEl.childElementCount) || 17;
+            const row = clampInt(Math.floor((clientY - rect.top) / lh), 0, Math.max(0, t.rows - 1));
+            const col = clampInt(Math.floor((clientX - rect.left) / charWidth()), 0, t.cols);
+            return { line: t.sb.length - s.scrollOff + row, col };
+        };
+        const pointNode = (row: number, col: number): { node: Node; offset: number } | null => {
+            const el = rowsEl.children[row];
+            if (!el) return null;
+            let rem = Math.max(0, col);
+            const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+            let last: Text | null = null;
+            while (walker.nextNode()) {
+                const tn = walker.currentNode as Text;
+                last = tn;
+                if (rem <= tn.data.length) return { node: tn, offset: rem };
+                rem -= tn.data.length;
+            }
+            return last ? { node: last, offset: last.data.length } : { node: el, offset: 0 };
+        };
+        const updateDragSelection = () => {
+            if (programmatic && dragAnchor) dragSelection = { anchor: dragAnchor, focus: pointAt(pointerX, pointerY) };
+        };
+        const applySelection = () => {
+            if (!programmatic || !dragAnchor) return;
+            const sel = window.getSelection(); if (!sel) return;
+            const startLine = t.sb.length - s.scrollOff;
+            const lastLine = startLine + t.rows - 1;
+            const focus = pointAt(pointerX, pointerY);
+            dragSelection = { anchor: dragAnchor, focus };
+            const clampPt = (p: { line: number; col: number }) =>
+                p.line < startLine ? { line: startLine, col: 0 }
+                    : p.line > lastLine ? { line: lastLine, col: t.cols } : p;
+            let a = clampPt(dragAnchor); let b = clampPt(focus);
+            if (a.line > b.line || (a.line === b.line && a.col > b.col)) { const tmp = a; a = b; b = tmp; }
+            const start = pointNode(a.line - startLine, a.col); const end = pointNode(b.line - startLine, b.col);
+            if (!start || !end) return;
+            const range = document.createRange();
+            range.setStart(start.node, start.offset); range.setEnd(end.node, end.offset);
+            sel.removeAllRanges(); sel.addRange(range);
+        };
+        const scheduleSelection = () => {
+            if (selRaf) return;
+            s.schedulePaint();
+            selRaf = requestAnimationFrame(() => { selRaf = 0; applySelection(); });
+        };
+        const stopScroll = () => {
+            if (scrollRaf) cancelAnimationFrame(scrollRaf);
+            scrollRaf = 0; scrollDir = 0; lastTs = 0; acc = 0;
+        };
+        const scrollTick = (ts: number) => {
+            scrollRaf = 0;
+            if (!dragging || !scrollDir) return;
+            const dt = lastTs ? Math.min(0.05, Math.max(0, (ts - lastTs) / 1000)) : 0.016;
+            lastTs = ts;
+            acc += scrollSpeed * dt;
+            const lines = Math.floor(acc);
+            if (lines > 0) {
+                acc -= lines;
+                s.scrollBy(scrollDir * lines);
+                if (programmatic) { updateDragSelection(); scheduleSelection(); }
+            }
+            scrollRaf = requestAnimationFrame(scrollTick);
+        };
+        const finishDrag = () => {
+            if (!dragging) return;
+            dragging = false; programmatic = false; dragAnchor = null;
+            stopScroll();
+        };
+        const onDown = (e: MouseEvent) => {
+            if (e.button !== 0 || !screen.contains(e.target as Node)) return;
+            dragging = true; programmatic = false; dragSelection = null;
+            dragAnchor = pointAt(e.clientX, e.clientY);
+            pointerX = e.clientX; pointerY = e.clientY;
+        };
+        const onMove = (e: MouseEvent) => {
+            if (!dragging) return;
+            if ((e.buttons & 1) === 0) { finishDrag(); return; }
+            pointerX = e.clientX; pointerY = e.clientY;
+            const rect = screen.getBoundingClientRect();
+            const EDGE = 24;
+            let dir = 0; let over = 0;
+            if (e.clientY < rect.top + EDGE) { dir = 1; over = rect.top + EDGE - e.clientY; }
+            else if (e.clientY > rect.bottom - EDGE) { dir = -1; over = e.clientY - (rect.bottom - EDGE); }
+            if (dir !== 0) {
+                programmatic = true;
+                scrollDir = dir;
+                scrollSpeed = clampInt(Math.round(over * 1.5), 3, 30);
+                updateDragSelection();
+                if (!scrollRaf) { lastTs = 0; acc = 0; scrollRaf = requestAnimationFrame(scrollTick); }
+                scheduleSelection();
+            } else {
+                if (scrollRaf) stopScroll();
+                if (programmatic) { updateDragSelection(); scheduleSelection(); }
+            }
+        };
+        screen.addEventListener('mousedown', onDown);
+        window.addEventListener('mousemove', onMove);
+        window.addEventListener('mouseup', finishDrag);
+        window.addEventListener('blur', finishDrag);
+
         void document.fonts?.ready.then(fit).catch(() => undefined);
         fit(); paint(); screen.focus({ preventScroll: true });
-        return () => { ro.disconnect(); screen.removeEventListener('wheel', wheel); if (s.handle === handle) s.handle = null; };
+        return () => {
+            ro.disconnect(); screen.removeEventListener('wheel', wheel);
+            screen.removeEventListener('mousedown', onDown); window.removeEventListener('mousemove', onMove);
+            window.removeEventListener('mouseup', finishDrag); window.removeEventListener('blur', finishDrag);
+            if (selRaf) cancelAnimationFrame(selRaf);
+            stopScroll();
+            if (s.handle === handle) s.handle = null;
+        };
     }, [s]);
 
     const onKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
-        if (e.nativeEvent.isComposing || e.metaKey) return;
+        if (e.nativeEvent.isComposing) return;
         const altGr = e.getModifierState('AltGraph');
         const { key } = e;
+        /* Smart Ctrl+C / Cmd+C: copy an active selection instead of sending ^C. With no selection, Ctrl+C falls through to SIGINT. */
+        if (key.toLowerCase() === 'c' && (e.ctrlKey || e.metaKey) && !e.altKey && !altGr && !e.shiftKey && !(e.ctrlKey && e.metaKey)) {
+            const selected = s.handle?.selection() ?? '';
+            if (selected) { e.preventDefault(); e.stopPropagation(); void copyText(selected); return; }
+        }
+        if (e.metaKey) return;
         if (e.ctrlKey && !altGr && e.shiftKey && key.toLowerCase() === 'c') { e.preventDefault(); e.stopPropagation(); void s.copy(); return; }
         /* Ctrl+V / Ctrl+Shift+V fall through to the browser's paste event (see onPaste). */
         if (e.ctrlKey && !altGr && key.toLowerCase() === 'v') return;
