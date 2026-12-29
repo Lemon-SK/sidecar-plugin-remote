@@ -322,6 +322,17 @@ const CSS = `
 .rmt-ftable .rmt-fc-time{width:200px}
 .rmt-ftable .rmt-fc-check{width:38px;text-align:center}
 .rmt-ftable .rmt-fc-act{width:86px;text-align:right;white-space:nowrap}
+.rmt-ftable.rmt-docker-table{min-width:760px}
+.rmt-docker-table .rmt-dc-name{width:20%}
+.rmt-docker-table .rmt-dc-image{width:18%}
+.rmt-docker-table .rmt-dc-state{width:96px}
+.rmt-docker-table .rmt-dc-status{width:140px}
+.rmt-docker-table .rmt-dc-ports{width:140px}
+.rmt-docker-table .rmt-dc-act{width:90px;text-align:right;white-space:nowrap;padding-left:4px;padding-right:6px}
+.rmt-docker-table td.rmt-dc-act{white-space:normal}
+.rmt-ftable.rmt-docker-table tbody tr{cursor:default;user-select:text}
+.rmt-docker-table .rmt-dc-act button{min-height:24px;font-size:11px;padding:2px 5px;border-radius:6px;display:inline-flex;align-items:center;gap:3px;margin:1px 0 1px 3px}
+.rmt-docker-filter .app-input{min-height:33px;font-size:12px;padding:5px 10px}
 .rmt-ftable th button{display:inline-flex;align-items:center;gap:4px;background:none;border:0;padding:4px 0;font:inherit;color:inherit;text-transform:inherit;letter-spacing:inherit}
 .rmt-ftable th button:hover,.rmt-ftable th:not([aria-sort=none]) button{color:var(--rmt-accent)}
 .rmt-fm .rmt-sort{width:auto;padding:5px 8px;font-size:12px;min-height:33px}
@@ -1520,7 +1531,7 @@ class TermSession {
     private chain: Promise<void> = Promise.resolve();
     private gen = 0;
 
-    constructor(readonly host: Host, readonly notify: () => void, readonly mode: 'ssh' | 'sftp' = 'ssh') {
+    constructor(readonly host: Host, readonly notify: () => void, readonly mode: 'ssh' | 'sftp' | 'docker' = 'ssh') {
         this.key = `${mode}-${++sessionSeq}`;
         this.ordinal = 1 + [...liveSessions].reduce((max, s) => (s.host.id === host.id && s.mode === mode ? Math.max(max, s.ordinal) : max), 0);
         liveSessions.add(this);
@@ -1577,7 +1588,7 @@ class TermSession {
         this.term.reset(); this.title = ''; this.scrollOff = 0;
         this.decoder = new TextDecoder('utf-8', { fatal: false });
         this.notify(); this.schedulePaint();
-        const payload: Record<string, unknown> = this.mode === 'sftp' ? { hostId: this.host.id, mode: 'sftp' } : { hostId: this.host.id, cols: this.term.cols, rows: this.term.rows };
+        const payload: Record<string, unknown> = this.mode === 'sftp' || this.mode === 'docker' ? { hostId: this.host.id, mode: 'sftp' } : { hostId: this.host.id, cols: this.term.cols, rows: this.term.rows };
         const username = creds.username || this.typedUser;
         if (username) payload.username = username;
         if (creds.password) payload.password = creds.password;
@@ -1603,7 +1614,7 @@ class TermSession {
             if (typeof data.username === 'string' && typeof data.hostname === 'string') this.target = `${data.username}@${bare(data.hostname)}:${typeof data.port === 'number' ? data.port : this.host.port}`;
             this.sentCols = typeof data.cols === 'number' ? data.cols : this.term.cols;
             this.sentRows = typeof data.rows === 'number' ? data.rows : this.term.rows;
-            if (this.mode === 'sftp') { this.status = 'connected'; this.schedulePaint(); } else this.open(data.sessionId, gen);
+            if (this.mode === 'sftp' || this.mode === 'docker') { this.status = 'connected'; this.schedulePaint(); } else this.open(data.sessionId, gen);
             this.notify();
         } else if (res.status === 422 && (code === 'auth_required' || code === 'passphrase_required')) {
             this.auth = { kind: code, authType, hasStoredKey: data.hasStoredKey === true }; this.status = 'auth'; this.notify();
@@ -2048,8 +2059,8 @@ function WorkspaceWelcome({ hosts, onQuick, onBrowse, onOpenHost, onOpenFiles }:
     );
 }
 
-function TerminalWorkspace({ s, snippets, onReconnect, onFiles, onDuplicate, onOsLaunch, onCopyCli }: {
-    s: TermSession; snippets: Snippet[]; onReconnect: ReconnectFn; onFiles: (s: TermSession) => void;
+function TerminalWorkspace({ s, snippets, onReconnect, onFiles, onDocker, onDuplicate, onOsLaunch, onCopyCli }: {
+    s: TermSession; snippets: Snippet[]; onReconnect: ReconnectFn; onFiles: (s: TermSession) => void; onDocker: (s: TermSession) => void;
     onDuplicate: (host: Host) => void; onOsLaunch: (host: Host) => void; onCopyCli: (host: Host) => void;
 }) {
     const active = s;
@@ -2108,6 +2119,7 @@ function TerminalWorkspace({ s, snippets, onReconnect, onFiles, onDuplicate, onO
                 </div>
                 <div className="rmt-toolgroup">
                     <button type="button" className="app-secondary-button" title="Open the SFTP file manager (reuses this connection when it is live)" onClick={() => onFiles(active)}><span aria-hidden="true"><Icon name="folder" /></span> Files</button>
+                    <button type="button" className="app-secondary-button" title="Open Docker containers for this host" onClick={() => onDocker(active)}><span aria-hidden="true"><Icon name="docker" /></span> Docker</button>
                     <select className="app-input" aria-label="Send snippet" value="" disabled={!active.live || sshSnippets.length === 0}
                         onChange={e => {
                             const sn = sshSnippets.find(x => x.id === e.target.value);
@@ -2314,6 +2326,10 @@ const iconPaths = {
     star: 'M12 3l2.7 5.5 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 3.8 1-6.1L3.2 9.4l6.1-.9Z',
     starFilled: 'M12 3l2.7 5.5 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 3.8 1-6.1L3.2 9.4l6.1-.9Z',
     plus: 'M12 5v14M5 12h14',
+    docker: 'M3 5h18v14H3Z M7 8v8 M12 8v8 M17 8v8',
+    play: 'M7 4l13 8-13 8Z',
+    stop: 'M5 5h14v14H5Z',
+    restart: 'M3 12a9 9 0 1 1 3 6.7 M3 5v7h7',
 };
 type IconName = keyof typeof iconPaths;
 function Icon({ name, size = 16 }: { name: IconName; size?: number }) {
@@ -2559,7 +2575,7 @@ type MarqueeDrag = {
     scrollEl: HTMLElement; cleanup: () => void;
 };
 
-function FileManagerView({ s, onTerminal, onReconnect }: { s: TermSession; onTerminal: (host: Host) => void; onReconnect: ReconnectFn }) {
+function FileManagerView({ s, onTerminal, onDocker, onReconnect }: { s: TermSession; onTerminal: (host: Host) => void; onDocker: (host: Host) => void; onReconnect: ReconnectFn }) {
     const sid = s.sessionId;
     const ready = s.status === 'connected' && sid !== null;
     const [data, setData] = useState<FsList | null>(null);
@@ -3270,7 +3286,12 @@ function FileManagerView({ s, onTerminal, onReconnect }: { s: TermSession; onTer
                         ))}
                     </div>
                     <input ref={fileRef} type="file" multiple hidden onChange={e => { const list = [...(e.target.files ?? [])]; e.target.value = ''; void upload(list); }} />
-                    {s.host.protocol === 'ssh' ? <button type="button" className="app-secondary-button" onClick={() => onTerminal(s.host)}><span className="rmt-mono" aria-hidden="true"><Icon name="terminal" /></span> Terminal</button> : null}
+                    {s.host.protocol === 'ssh' ? (
+                        <>
+                            <button type="button" className="app-secondary-button" onClick={() => onTerminal(s.host)}><span className="rmt-mono" aria-hidden="true"><Icon name="terminal" /></span> Terminal</button>
+                            <button type="button" className="app-secondary-button" title="Open Docker containers for this host" onClick={() => onDocker(s.host)}><span aria-hidden="true"><Icon name="docker" /></span> Docker</button>
+                        </>
+                    ) : null}
                 </div>
             </div>
 
@@ -3493,6 +3514,263 @@ function FileManagerView({ s, onTerminal, onReconnect }: { s: TermSession; onTer
 }
 
 /* -------------------------------------------------------------------------- */
+/* Docker container manager                                                   */
+/* -------------------------------------------------------------------------- */
+
+type DockerAction = 'start' | 'stop' | 'restart';
+type DockerContainer = {
+    id: string; shortId: string; name: string; image: string;
+    state: string; status: string; ports: string; createdAt?: string; runningFor?: string;
+};
+
+class DockerError extends Error {
+    constructor(readonly status: number, readonly code: string) { super(code); }
+}
+const DOCKER_ERROR_TEXT: Record<string, string> = {
+    docker_unavailable: 'Docker CLI was not found on this host.',
+    docker_daemon_unavailable: 'Cannot connect to the Docker daemon. Check that Docker is running.',
+    docker_permission_denied: 'This SSH user does not have permission to access Docker.',
+    docker_failed: 'Docker could not complete the request. Try again.',
+    container_not_found: 'That container no longer exists. Refresh the list.',
+    busy: 'Another Docker action is already running on this host.',
+    forbidden: 'Technician or Administrator permission is required to manage Docker containers.',
+    unauthorized: 'Please sign in again.',
+    plugin_unavailable: 'The SSH session service is unavailable right now.',
+    exec_unsupported: 'This host does not allow running Docker commands over SSH.',
+    connect_timeout: 'The SSH connection timed out.',
+    request_timeout: 'Docker took too long to respond.',
+};
+const dockerErrorText = (e: unknown): string => {
+    if (!(e instanceof DockerError)) return 'Could not reach the server. Check your connection and try again.';
+    return DOCKER_ERROR_TEXT[e.code] ?? `Docker request failed (${e.code || `HTTP ${e.status}`}).`;
+};
+const isDockerGone = (e: unknown): boolean => e instanceof DockerError
+    && (e.status === 410 || e.code === 'session_closed' || (e.status === 404 && e.code === 'not_found'));
+const dockerCall = async (sid: string, path: string, init?: RequestInit): Promise<Response> => {
+    const res = await fetch(`${SSH_API}/${encodeURIComponent(sid)}/${path}`, {
+        credentials: 'same-origin', cache: 'no-store', ...init,
+        headers: { accept: 'application/json', ...(init?.body ? { 'content-type': 'application/json' } : {}), ...init?.headers },
+    });
+    if (!res.ok) {
+        const body = await res.json().catch(() => null) as { error?: unknown } | null;
+        throw new DockerError(res.status, typeof body?.error === 'string' ? body.error : '');
+    }
+    return res;
+};
+const dockerStateColor = (state: string): string => {
+    if (state === 'running') return '#22c55e';
+    if (state === 'exited' || state === 'created') return 'var(--rmt-muted)';
+    if (state === 'dead') return 'var(--rmt-danger)';
+    if (state === 'paused' || state === 'restarting') return '#f59e0b';
+    return 'var(--rmt-muted)';
+};
+const DOCKER_ACTION_LABEL: Record<DockerAction, string> = { start: 'Start', stop: 'Stop', restart: 'Restart' };
+const DOCKER_ACTION_BUSY: Record<DockerAction, string> = { start: 'Starting…', stop: 'Stopping…', restart: 'Restarting…' };
+const DOCKER_ACTION_ICON: Record<DockerAction, IconName> = { start: 'play', stop: 'stop', restart: 'restart' };
+const dockerActionsFor = (state: string): { actions: DockerAction[]; disabled: boolean } => {
+    if (state === 'running') return { actions: ['stop', 'restart'], disabled: false };
+    if (state === 'paused') return { actions: ['stop'], disabled: false };
+    if (state === 'exited' || state === 'created') return { actions: ['start'], disabled: false };
+    if (state === 'restarting') return { actions: ['stop', 'restart'], disabled: true };
+    if (state === 'removing') return { actions: ['stop', 'restart'], disabled: true };
+    if (state === 'dead') return { actions: ['start'], disabled: true };
+    return { actions: [], disabled: true };
+};
+
+function DockerView({ s, onTerminal, onFiles, onReconnect }: {
+    s: TermSession; onTerminal: (host: Host) => void; onFiles: (s: TermSession) => void; onReconnect: ReconnectFn;
+}) {
+    const sid = s.sessionId;
+    const ready = s.status === 'connected' && sid !== null;
+    const [data, setData] = useState<{ containers: DockerContainer[]; truncated: boolean } | null>(null);
+    const [loading, setLoading] = useState(false);
+    const [error, setError] = useState('');
+    const [loadError, setLoadError] = useState('');
+    const [notice, setNotice] = useState('');
+    const [filter, setFilter] = useState<'all' | 'running' | 'stopped'>('all');
+    const [query, setQuery] = useState('');
+    const [busyById, setBusyById] = useState<Record<string, DockerAction>>({});
+    const reqRef = useRef(0);
+
+    const load = useCallback(async () => {
+        if (!sid || sid !== s.sessionId) return;
+        const id = ++reqRef.current;
+        setLoading(true); setLoadError('');
+        try {
+            const res = await dockerCall(sid, 'docker/containers');
+            const body = await res.json().catch(() => ({})) as { containers?: unknown; truncated?: unknown };
+            if (id !== reqRef.current) return;
+            const list = Array.isArray(body.containers) ? body.containers as DockerContainer[] : [];
+            setData({ containers: list, truncated: body.truncated === true });
+        } catch (e) {
+            if (id !== reqRef.current) return;
+            if (isDockerGone(e)) { if (sid === s.sessionId) s.expire(); setData(null); return; }
+            setData(null);
+            setLoadError(dockerErrorText(e));
+        } finally {
+            if (id === reqRef.current) setLoading(false);
+        }
+    }, [sid, s]);
+
+    useEffect(() => {
+        setError(''); setLoadError(''); setNotice(''); setBusyById({});
+        setData(null);
+        if (ready) void load(); else setLoading(false);
+        return () => { reqRef.current++; };
+    }, [ready, sid, load]);
+
+    useEffect(() => { if (!notice) return undefined; const t = setTimeout(() => setNotice(''), 3500); return () => clearTimeout(t); }, [notice]);
+
+    const runAction = async (c: DockerContainer, action: DockerAction) => {
+        if (!sid || sid !== s.sessionId || busyById[c.id]) return;
+        setError(''); setNotice('');
+        setBusyById(prev => ({ ...prev, [c.id]: action }));
+        try {
+            await dockerCall(sid, 'docker/action', { method: 'POST', body: JSON.stringify({ containerId: c.id, action }) });
+            if (sid !== s.sessionId) return;
+            const verb = action === 'start' ? 'Started' : action === 'stop' ? 'Stopped' : 'Restarted';
+            setNotice(`${verb} ${c.name || c.shortId}.`);
+            await load();
+        } catch (e) {
+            if (sid !== s.sessionId) return;
+            if (isDockerGone(e)) { s.expire(); return; }
+            setError(dockerErrorText(e));
+        } finally {
+            setBusyById(prev => {
+                if (!(c.id in prev)) return prev;
+                const next = { ...prev }; delete next[c.id]; return next;
+            });
+        }
+    };
+
+    const filtered = useMemo(() => {
+        const needle = query.trim().toLowerCase();
+        return (data?.containers ?? []).filter(c => {
+            if (filter === 'running' && c.state !== 'running') return false;
+            if (filter === 'stopped' && c.state !== 'exited' && c.state !== 'created' && c.state !== 'dead') return false;
+            if (!needle) return true;
+            return [c.name, c.id, c.shortId, c.image, c.ports].some(value => (value || '').toLowerCase().includes(needle));
+        });
+    }, [data, filter, query]);
+    const clearFilters = () => { setFilter('all'); setQuery(''); };
+    const ended = s.status === 'exited' || s.status === 'error';
+    const sessionMsg = s.status === 'connecting' ? `Connecting to ${s.target}…` : s.status === 'auth' ? 'Sign-in needed.' : '';
+
+    return (
+        <div className="rmt-fm rmt-docker">
+            <div className="rmt-ttool">
+                <div className="rmt-toolgroup">
+                    <span className="rmt-mono rmt-truncate" style={{ maxWidth: 'min(100%,320px)', fontWeight: 600 }} title={s.target}><span aria-hidden="true"><Icon name="docker" /> </span>{s.target}</span>
+                    <span className="rmt-badge rmt-tone" style={tone(STATUS_COLOR[s.status])}>{STATUS_LABEL[s.status]}</span>
+                </div>
+                <div className="rmt-toolgroup">
+                    <button type="button" className="app-secondary-button" disabled={!ready || loading} onClick={() => void load()}><Icon name="refresh" /> Refresh</button>
+                    <button type="button" className="app-secondary-button" onClick={() => onTerminal(s.host)}><span className="rmt-mono" aria-hidden="true"><Icon name="terminal" /></span> Terminal</button>
+                    <button type="button" className="app-secondary-button" onClick={() => onFiles(s)}><span aria-hidden="true"><Icon name="folder" /></span> Files</button>
+                </div>
+            </div>
+
+            <div className="rmt-pills rmt-docker-filter" role="group" aria-label="Filter containers">
+                {([['all', 'All'], ['running', 'Running'], ['stopped', 'Stopped']] as const).map(([id, label]) => (
+                    <button key={id} type="button" className="rmt-pill" aria-pressed={filter === id} onClick={() => setFilter(id)}>{label}</button>
+                ))}
+                <input className="app-input rmt-grow" type="search" placeholder="Filter containers…" aria-label="Filter containers" value={query} onChange={e => setQuery(e.target.value)} />
+            </div>
+
+            {error ? <Note kind="error">{error}</Note> : null}
+            {notice ? <Note kind="info">{notice}</Note> : null}
+            {data?.truncated ? <Note kind="info">This host has many containers — only the first ones are listed. Use the filters to narrow them down.</Note> : null}
+
+            <div className="app-panel rmt-fm-list">
+                <div className="rmt-fm-scroll" data-view="list">
+                    {!ready ? (
+                        <div className="rmt-empty" role={ended ? 'alert' : 'status'}>
+                            {ended ? (
+                                <>
+                                    <p style={{ margin: '0 0 10px' }}><strong>SSH connection lost.</strong></p>
+                                    <button type="button" className="app-primary-button" onClick={() => onReconnect(s)}><Icon name="refresh" /> Reconnect</button>
+                                </>
+                            ) : <p style={{ margin: 0 }}>{sessionMsg || 'Connecting…'}</p>}
+                        </div>
+                    ) : loading && !data ? (
+                        <p className="rmt-empty" role="status">Loading containers…</p>
+                    ) : loadError ? (
+                        <div className="rmt-empty" role="alert">
+                            <p style={{ margin: '0 0 10px' }}>{loadError}</p>
+                            <button type="button" className="app-secondary-button" onClick={() => void load()}><Icon name="refresh" /> Retry</button>
+                        </div>
+                    ) : !data ? (
+                        <div className="rmt-empty"><button type="button" className="app-secondary-button" onClick={() => void load()}>Retry</button></div>
+                    ) : data.containers.length === 0 ? (
+                        <p className="rmt-empty" role="status">No containers on this host.</p>
+                    ) : filtered.length === 0 ? (
+                        <div className="rmt-empty" role="status">
+                            <p style={{ margin: '0 0 10px' }}>No containers match your filters.</p>
+                            <button type="button" className="app-secondary-button" onClick={clearFilters}>Clear filters</button>
+                        </div>
+                    ) : (
+                        <table className="rmt-ftable rmt-docker-table">
+                            <thead>
+                                <tr>
+                                    <th className="rmt-dc-name">Name</th>
+                                    <th className="rmt-dc-image">Image</th>
+                                    <th className="rmt-dc-state">State</th>
+                                    <th className="rmt-dc-status">Status</th>
+                                    <th className="rmt-dc-ports">Ports</th>
+                                    <th className="rmt-dc-act"><span className="rmt-sr">Actions</span></th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {filtered.map(c => {
+                                    const busy = busyById[c.id];
+                                    const actions = dockerActionsFor(c.state);
+                                    const rowDisabled = !!busy || actions.disabled || !c.id;
+                                    return (
+                                        <tr key={c.id || c.shortId || c.name}>
+                                            <td className="rmt-dc-name">
+                                                <div className="rmt-truncate" style={{ fontWeight: 650 }} title={c.name}>{c.name || '—'}</div>
+                                                <div className="rmt-mono rmt-muted" style={{ fontSize: 12 }} title={c.id}>{c.shortId || (c.id ? c.id.slice(0, 12) : '—')}</div>
+                                            </td>
+                                            <td className="rmt-dc-image">
+                                                <span className="rmt-mono rmt-truncate" style={{ display: 'block' }} title={c.image}>{c.image || '—'}</span>
+                                            </td>
+                                            <td className="rmt-dc-state">
+                                                <span className="rmt-badge" style={{ color: dockerStateColor(c.state) }}>{c.state || 'unknown'}</span>
+                                            </td>
+                                            <td className="rmt-dc-status rmt-truncate" title={c.status}>{c.status || '—'}</td>
+                                            <td className="rmt-dc-ports">
+                                                {c.ports ? <span className="rmt-mono rmt-truncate" style={{ display: 'block', fontSize: 12 }} title={c.ports}>{c.ports}</span> : <span className="rmt-muted">—</span>}
+                                            </td>
+                                            <td className="rmt-dc-act">
+                                                {actions.actions.length === 0 ? (
+                                                    <button type="button" className="app-secondary-button" disabled>—</button>
+                                                ) : actions.actions.map(action => {
+                                                    const isBusyAction = busy === action;
+                                                    const label = isBusyAction ? DOCKER_ACTION_BUSY[action] : DOCKER_ACTION_LABEL[action];
+                                                    return (
+                                                        <button key={action} type="button" className="app-secondary-button" disabled={rowDisabled}
+                                                            title={`${DOCKER_ACTION_LABEL[action]} ${c.name || c.shortId}`}
+                                                            aria-label={`${DOCKER_ACTION_LABEL[action]} ${c.name || c.shortId}`}
+                                                            onClick={() => void runAction(c, action)}>
+                                                            <Icon name={DOCKER_ACTION_ICON[action]} size={12} />
+                                                            {isBusyAction ? <span role="status">{label}</span> : label}
+                                                        </button>
+                                                    );
+                                                })}
+                                            </td>
+                                        </tr>
+                                    );
+                                })}
+                            </tbody>
+                        </table>
+                    )}
+                </div>
+            </div>
+        </div>
+    );
+}
+
+/* -------------------------------------------------------------------------- */
 /* Workspace tab strip + hosts sidebar                                        */
 /* -------------------------------------------------------------------------- */
 
@@ -3527,11 +3805,11 @@ function WorkspaceBar({ tabs, activeKey, view, sideOpen, onToggleSide, onSelect,
             <div ref={stripRef} className="rmt-sess" role="tablist" aria-label="Open sessions">
                 {tabs.map(x => {
                     const label = x.ordinal > 1 ? `${x.host.name} (${x.ordinal})` : x.host.name;
-                    const kind = x.mode === 'sftp' ? 'Files' : 'Terminal';
+                    const kind = x.mode === 'sftp' ? 'Files' : x.mode === 'docker' ? 'Docker' : 'Terminal';
                     return (
                         <div key={x.key} className="rmt-stab" role="tab" aria-selected={view === 'workspace' && x.key === activeKey}>
                             <button type="button" className="rmt-stab-main" onClick={() => onSelect(x.key)} title={`${kind} · ${label} · ${x.target} · ${STATUS_LABEL[x.status]}${x.title ? ` · ${x.title}` : ''}`}>
-                                <span className="rmt-mode"><span aria-hidden="true"><Icon name={x.mode === 'sftp' ? 'folder' : 'terminal'} /></span> {kind}</span>
+                                <span className="rmt-mode"><span aria-hidden="true"><Icon name={x.mode === 'sftp' ? 'folder' : x.mode === 'docker' ? 'docker' : 'terminal'} /></span> {kind}</span>
                                 <span className={`rmt-dot${x.status === 'connecting' || x.status === 'auth' ? ' rmt-pulse' : ''}`} style={{ background: STATUS_COLOR[x.status] }} />
                                 <span className="rmt-stab-name">{x.host.name}</span>
                                 {x.ordinal > 1 ? <span className="rmt-stab-ord"> ({x.ordinal})</span> : null}
@@ -3539,8 +3817,8 @@ function WorkspaceBar({ tabs, activeKey, view, sideOpen, onToggleSide, onSelect,
                                 {x.mode === 'ssh' && x.title ? <span className="rmt-stab-sub rmt-truncate">{x.title}</span> : null}
                             </button>
                             {x.status === 'exited' || x.status === 'error' ? <button type="button" className="rmt-icon" aria-label={`Reconnect ${label}`} title="Reconnect" onClick={() => onReconnect(x)}><Icon name="refresh" /></button> : null}
-                            <button type="button" className="rmt-icon" aria-label={`New ${kind} session for ${label}`} title={x.mode === 'sftp' ? 'New Files session' : 'New SSH session'} onClick={() => onNewSession(x)}><Icon name="plus" /></button>
-                            <button type="button" className="rmt-icon" aria-label={`Close ${x.mode === 'sftp' ? 'files' : 'terminal'} ${label}`} title="Close tab" onClick={() => onClose(x.key)}><Icon name="close" /></button>
+                            <button type="button" className="rmt-icon" aria-label={`New ${kind} session for ${label}`} title={x.mode === 'sftp' ? 'New Files session' : x.mode === 'docker' ? 'New Docker session' : 'New SSH session'} onClick={() => onNewSession(x)}><Icon name="plus" /></button>
+                            <button type="button" className="rmt-icon" aria-label={`Close ${x.mode === 'sftp' ? 'files' : x.mode === 'docker' ? 'docker' : 'terminal'} ${label}`} title="Close tab" onClick={() => onClose(x.key)}><Icon name="close" /></button>
                         </div>
                     );
                 })}
@@ -3558,11 +3836,11 @@ function WorkspaceBar({ tabs, activeKey, view, sideOpen, onToggleSide, onSelect,
 
 type SidePill = 'all' | 'pinned' | 'ssh' | 'rdpvnc';
 
-function HostsSidebar({ hosts, folders, openHosts, activeHostId, busy, onCollapse, onAddHost, onAddFolder, onEditFolder, onDeleteFolder, onOpenHost, onTerminal, onFiles,
+function HostsSidebar({ hosts, folders, openHosts, activeHostId, busy, onCollapse, onAddHost, onAddFolder, onEditFolder, onDeleteFolder, onOpenHost, onTerminal, onFiles, onDocker,
     onEditHost, onLaunch, onProbe, onPin, onCopyCli, onDeleteHost, onQuick, onSshConfig, onExportJson, onImport }: {
-    hosts: Host[]; folders: Folder[]; openHosts: Map<string, { term: boolean; files: boolean }>; activeHostId: string | null; busy: string | null;
+    hosts: Host[]; folders: Folder[]; openHosts: Map<string, { term: boolean; files: boolean; docker: boolean }>; activeHostId: string | null; busy: string | null;
     onCollapse: () => void; onAddHost: (folderId: string) => void; onAddFolder: (parentId: string) => void; onEditFolder: (f: Folder) => void; onDeleteFolder: (f: Folder) => void;
-    onOpenHost: (h: Host) => void; onTerminal: (h: Host, forceNew?: boolean) => void; onFiles: (h: Host, forceNew?: boolean) => void;
+    onOpenHost: (h: Host) => void; onTerminal: (h: Host, forceNew?: boolean) => void; onFiles: (h: Host, forceNew?: boolean) => void; onDocker: (h: Host, forceNew?: boolean) => void;
     onEditHost: (h: Host) => void; onLaunch: (h: Host) => void; onProbe: (h: Host) => void; onPin: (h: Host) => void; onCopyCli: (h: Host) => void; onDeleteHost: (h: Host) => void;
     onQuick: () => void; onSshConfig: () => void; onExportJson: () => void; onImport: () => void;
 }) {
@@ -3666,6 +3944,7 @@ function HostsSidebar({ hosts, folders, openHosts, activeHostId, busy, onCollaps
                     <span className="rmt-hact">
                         {h.protocol === 'ssh' ? <button type="button" className="rmt-icon rmt-mono" aria-label={`Open terminal for ${h.name}`} title="Terminal" onClick={() => onTerminal(h)}><Icon name="terminal" /></button> : null}
                         {h.protocol === 'ssh' || h.protocol === 'sftp' ? <button type="button" className="rmt-icon" aria-label={`Open files for ${h.name}`} title="Files" onClick={() => onFiles(h)}><Icon name="folder" /></button> : null}
+                        {h.protocol === 'ssh' ? <button type="button" className="rmt-icon" aria-label={`Open Docker for ${h.name}`} title="Docker" onClick={() => onDocker(h)}><Icon name="docker" /></button> : null}
                         <button type="button" className="rmt-icon" aria-label={`More actions for ${h.name}`} aria-expanded={menuOpen} title="Edit / Launch / Probe" onClick={e => setMenu(menuOpen ? null : { key, anchor: e.currentTarget })}><Icon name="more" /></button>
                     </span>
                 </div>
@@ -3675,6 +3954,7 @@ function HostsSidebar({ hosts, folders, openHosts, activeHostId, busy, onCollaps
                             <>
                                 <button type="button" className="app-secondary-button" onClick={pick(host => onTerminal(host, true))}>New SSH</button>
                                 <button type="button" className="app-secondary-button" onClick={pick(host => onFiles(host, true))}>New Files</button>
+                                {h.protocol === 'ssh' ? <button type="button" className="app-secondary-button" onClick={pick(host => onDocker(host, true))}>New Docker</button> : null}
                             </>
                         ) : null}
                         <button type="button" className="app-secondary-button" onClick={pick(onEditHost)}>Edit</button>
@@ -3867,10 +4147,10 @@ function RemotePage({ apiBase }: PageProps) {
 
     const activeTab = tabs.find(x => x.key === activeKey) ?? tabs[0] ?? null;
     const openHosts = useMemo(() => {
-        const map = new Map<string, { term: boolean; files: boolean }>();
+        const map = new Map<string, { term: boolean; files: boolean; docker: boolean }>();
         for (const t of tabs) {
-            const entry = map.get(t.host.id) ?? { term: false, files: false };
-            if (t.mode === 'sftp') entry.files = true; else entry.term = true;
+            const entry = map.get(t.host.id) ?? { term: false, files: false, docker: false };
+            if (t.mode === 'sftp') entry.files = true; else if (t.mode === 'docker') entry.docker = true; else entry.term = true;
             map.set(t.host.id, entry);
         }
         return map;
@@ -3917,6 +4197,15 @@ function RemotePage({ apiBase }: PageProps) {
         const s = new TermSession(host, bump, 'sftp');
         addTab(s);
         if (live) s.adopt(live.sessionId!, live.target); else void s.connect();
+    };
+    /** Docker tab: focuses an existing Docker tab for this host, or opens its own SFTP-mode SSH session (no PTY/SSE). */
+    const openDocker = (host: Host, from?: TermSession, forceNew = false) => {
+        void from;
+        const existing = forceNew ? undefined : tabsRef.current.find(x => x.mode === 'docker' && x.host.id === host.id);
+        if (existing) { focusTab(existing.key); return; }
+        const s = new TermSession(host, bump, 'docker');
+        addTab(s);
+        void s.connect();
     };
     const closeTab = (key: string) => {
         const list = tabsRef.current;
@@ -4013,6 +4302,7 @@ function RemotePage({ apiBase }: PageProps) {
                     onAddFolder={parentId => setModal({ kind: 'folder', folder: null, parentId })}
                     onEditFolder={folder => setModal({ kind: 'folder', folder })} onDeleteFolder={deleteFolder}
                     onOpenHost={openHost} onTerminal={(host, forceNew) => openTerminal(host, forceNew)} onFiles={(host, forceNew) => openFiles(host, undefined, forceNew)}
+                    onDocker={(host, forceNew) => openDocker(host, undefined, forceNew)}
                     onEditHost={host => setModal({ kind: 'host', host, initial: draftFromHost(host) })}
                     onLaunch={host => void connect(host)} onProbe={host => void probe(host)} onPin={host => void togglePin(host)}
                     onCopyCli={copyCli} onDeleteHost={deleteHost}
@@ -4024,7 +4314,7 @@ function RemotePage({ apiBase }: PageProps) {
                 <section className="rmt-main" aria-label="Remote content">
                     <WorkspaceBar tabs={tabs} activeKey={activeTab?.key ?? null} view={view} sideOpen={sideOpen} onToggleSide={() => setSideOpen(true)}
                         onSelect={focusTab} onClose={closeTab} onReconnect={reconnectTab}
-                        onNewSession={s => (s.mode === 'sftp' ? openFiles(s.host, s, true) : openTerminal(s.host, true))} onView={setView} />
+                        onNewSession={s => (s.mode === 'sftp' ? openFiles(s.host, s, true) : s.mode === 'docker' ? openDocker(s.host, s, true) : openTerminal(s.host, true))} onView={setView} />
 
                     {loading && view !== 'workspace' ? <div className="app-panel" style={panelPad}>Loading…</div> : null}
 
@@ -4032,10 +4322,12 @@ function RemotePage({ apiBase }: PageProps) {
                         activeTab ? (
                             <>
                                 {activeTab.mode === 'sftp'
-                                    ? <FileManagerView key={activeTab.key} s={activeTab} onTerminal={host => openTerminal(host)} onReconnect={reconnectTab} />
-                                    : <TerminalWorkspace key={activeTab.key} s={activeTab} snippets={snippets} onReconnect={reconnectTab}
-                                        onFiles={s => openFiles(s.host, s)} onDuplicate={host => openTerminal(host, true)}
-                                        onOsLaunch={host => void connect(host)} onCopyCli={copyCli} />}
+                                    ? <FileManagerView key={activeTab.key} s={activeTab} onTerminal={host => openTerminal(host)} onDocker={host => openDocker(host)} onReconnect={reconnectTab} />
+                                    : activeTab.mode === 'docker'
+                                        ? <DockerView key={activeTab.key} s={activeTab} onTerminal={host => openTerminal(host)} onFiles={s => openFiles(s.host, s)} onReconnect={reconnectTab} />
+                                        : <TerminalWorkspace key={activeTab.key} s={activeTab} snippets={snippets} onReconnect={reconnectTab}
+                                            onFiles={s => openFiles(s.host, s)} onDocker={s => openDocker(s.host, s)} onDuplicate={host => openTerminal(host, true)}
+                                            onOsLaunch={host => void connect(host)} onCopyCli={copyCli} />}
                                 <SessionModals s={activeTab} onReconnect={reconnectTab} />
                             </>
                         ) : (
