@@ -28,7 +28,7 @@ const ENV_COLOR: Record<string, string> = { prod: '#ef4444', staging: '#f59e0b',
 const FOLDER_COLORS = ['#3b82f6', '#22c55e', '#f59e0b', '#ef4444', '#a855f7', '#06b6d4', '#ec4899', '#94a3b8'];
 
 type Host = {
-    id: string; name: string; hostname: string; port: number; protocol: Protocol; username: string;
+    id: string; name: string; hostname: string; port: number; protocol: Protocol; username: string; icon?: string;
     folderId: string | null; credentialId: string | null; credentialName: string | null; credentialUsername: string;
     tags: string[]; environment: string; pinned: boolean; webUrl: string; notes: string;
     contactId: string | null; ticketId: string | null;
@@ -54,7 +54,7 @@ type LinkOptions = {
 };
 type HostDraft = {
     name: string; hostname: string; port: number; protocol: Protocol; username: string; folderId: string; credentialId: string;
-    environment: Environment; tags: string; webUrl: string; contactId: string; ticketId: string; notes: string; pinned: boolean;
+    environment: Environment; tags: string; icon: string; webUrl: string; contactId: string; ticketId: string; notes: string; pinned: boolean;
 };
 type Launch = { uri: string; cliCommand: string; host: Host };
 type PageProps = { subpath?: string; apiBase?: string };
@@ -273,6 +273,11 @@ const CSS = `
 .rmt-hmain{gap:9px;padding-block:6px}
 .rmt-hname>span:first-child{font-weight:550}
 .rmt-hline{display:flex;align-items:center;gap:6px}
+.rmt-hicon{display:inline-flex;flex:none;vertical-align:-2px}
+.rmt-hicon[data-default=true]{opacity:.5}
+.rmt-icopick{display:flex;flex-wrap:wrap;gap:5px}
+.rmt .rmt-icopick button{display:inline-flex;align-items:center;justify-content:center;min-width:32px;height:32px;padding:0 7px;font-size:12px;background:transparent;color:inherit;border:1px solid var(--rmt-line);border-radius:8px}
+.rmt .rmt-icopick button[aria-pressed=true]{color:var(--rmt-accent);border-color:#3b82f6;background:#3b82f61c}
 .rmt-hsub{display:flex;white-space:nowrap}
 .rmt-hsub>:first-child{flex:0 1 auto}
 .rmt-hsub>.rmt-haddr{flex:0 0 auto;max-width:100%}
@@ -319,12 +324,13 @@ const CSS = `
 }
 .rmt-selected{border-color:#3b82f6;box-shadow:0 0 0 2px #3b82f633}
 .rmt-fm{container:files / inline-size;display:flex;flex-direction:column;gap:10px}
-.rmt-fm-path{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(140px,22%);align-items:center;gap:7px}
+.rmt-fm-path{display:grid;grid-template-columns:auto minmax(0,1fr) auto minmax(140px,22%);align-items:center;gap:7px}
 .rmt-fm-path .app-input{height:36px;padding:5px 10px;font-size:12px;width:100%}
+.rmt .rmt-fm-path>.rmt-up{display:inline-flex;align-items:center;justify-content:center;width:36px;height:36px;min-height:36px;padding:0;border-radius:8px}
 .rmt-path-edit{display:flex;align-items:center;gap:5px}
 .rmt-path-edit button{flex:none;font-size:12px;min-height:34px;padding:4px 10px}
 @container files (max-width:560px){
- .rmt-fm-path{grid-template-columns:minmax(0,1fr) auto}
+ .rmt-fm-path{grid-template-columns:auto minmax(0,1fr) auto}
  .rmt-fm-path>input{grid-column:1/-1}
 }
 .rmt-path-actions{display:flex;align-items:center;gap:5px;min-width:0}
@@ -765,12 +771,12 @@ function FolderModal({ folders, folder, parentId: initialParent, onClose, onSave
 
 const emptyDraft = (folderId = ''): HostDraft => ({
     name: '', hostname: '', port: 22, protocol: 'ssh', username: '', folderId, credentialId: '', environment: 'prod',
-    tags: '', webUrl: '', contactId: '', ticketId: '', notes: '', pinned: false,
+    tags: '', icon: '', webUrl: '', contactId: '', ticketId: '', notes: '', pinned: false,
 });
 const draftFromHost = (host: Host): HostDraft => ({
     name: host.name, hostname: host.hostname, port: host.port, protocol: host.protocol, username: host.username,
     folderId: host.folderId ?? '', credentialId: host.credentialId ?? '', environment: (ENVIRONMENTS as readonly string[]).includes(host.environment) ? host.environment as Environment : 'prod',
-    tags: host.tags.join(', '), webUrl: host.webUrl, contactId: host.contactId ?? '', ticketId: host.ticketId ?? '', notes: host.notes, pinned: host.pinned,
+    tags: host.tags.join(', '), icon: host.icon ?? '', webUrl: host.webUrl, contactId: host.contactId ?? '', ticketId: host.ticketId ?? '', notes: host.notes, pinned: host.pinned,
 });
 
 function HostModal({ base, host, initial, folders, credentials, onClose, onSave }: {
@@ -832,6 +838,14 @@ function HostModal({ base, host, initial, folders, credentials, onClose, onSave 
                             {credentials.map(c => <option key={c.id} value={c.id}>{c.name}{c.username ? ` (${c.username})` : ''}</option>)}
                         </select>
                     </Field>
+                </div>
+                <div className="rmt-field"><span className="rmt-muted">Icon</span>
+                    <div className="rmt-icopick" role="group" aria-label="Host icon">
+                        <button type="button" aria-pressed={!draft.icon} title="Default (server)" onClick={() => set('icon', '')}>Default</button>
+                        {HOST_ICONS.map(([id, label]) => (
+                            <button key={id} type="button" aria-pressed={draft.icon === id} aria-label={label} title={label} onClick={() => set('icon', id)}><Icon name={id} size={18} /></button>
+                        ))}
+                    </div>
                 </div>
                 <Field label="Tags (comma-separated)"><input className="app-input" value={draft.tags} onChange={e => set('tags', e.target.value)} placeholder="web, db, edge" /></Field>
                 <Field label="Web URL (optional — web console / admin UI)"><input className="app-input" type="url" value={draft.webUrl} maxLength={500} placeholder="https://srv01.example.com:8443" onChange={e => set('webUrl', e.target.value.trim())} /></Field>
@@ -1081,7 +1095,7 @@ function HostCard({ host, selected, folder, contactName, ticketLabel, busy, onCo
                 <span className="rmt-badge rmt-tone" style={{ ...tone(ENV_COLOR[host.environment] ?? '#94a3b8'), borderRadius: 20 }}>{host.environment}</span>
             </div>
             <div>
-                <div style={{ fontWeight: 600, fontSize: 15, overflowWrap: 'anywhere' }}>{host.pinned && <Icon name="pin" size={14} />} {host.name}</div>
+                <div style={{ fontWeight: 600, fontSize: 15, overflowWrap: 'anywhere' }}><HostIcon host={host} /> {host.pinned && <Icon name="pin" size={14} />} {host.name}</div>
                 <div className="rmt-mono rmt-muted" style={{ overflowWrap: 'anywhere' }}>{effectiveUser(host) ? `${effectiveUser(host)}@` : ''}{host.hostname.includes(':') ? `[${bare(host.hostname)}]` : host.hostname}:{host.port}</div>
                 {host.lastBanner ? <div className="rmt-mono rmt-muted rmt-truncate rmt-banner" title={`Banner: ${host.lastBanner}`}>{host.lastBanner}</div> : null}
             </div>
@@ -2507,7 +2521,7 @@ function WorkspaceWelcome({ hosts, restoreCount, onRestore, onDismissRestore, on
                     <div className="rmt-pills">
                         {recent.map(h => (
                             <span key={h.id} className="rmt-pill rmt-launch" style={{ display: 'inline-flex', gap: 6, alignItems: 'center' }}>
-                                <button type="button" style={{ background: 'transparent', border: 0, color: 'inherit', padding: 0 }} title={h.hostname} onClick={() => onOpenHost(h)}><Icon name={h.pinned ? 'pin' : 'terminal'} /> {h.name}</button>
+                                <button type="button" style={{ background: 'transparent', border: 0, color: 'inherit', padding: 0 }} title={h.hostname} onClick={() => onOpenHost(h)}>{h.icon ? <HostIcon host={h} /> : <Icon name={h.pinned ? 'pin' : 'terminal'} />} {h.name}</button>
                                 <button type="button" className="rmt-icon" aria-label={`Files on ${h.name}`} title="Files" onClick={() => onOpenFiles(h)}><Icon name="folder" /></button>
                             </span>
                         ))}
@@ -2734,6 +2748,8 @@ const SFTP_ERROR: Record<string, string> = {
     directory_not_empty: 'The folder is not empty.', invalid_path: 'That path is not valid.',
 };
 const isGone = (e: unknown) => e instanceof SftpError && (e.status === 410 || /^session/.test(e.code));
+/** The server answers 404 not_found for both an unknown session and a missing path. */
+const isMissing = (e: unknown) => e instanceof SftpError && e.status === 404 && e.code === 'not_found';
 const describeFs = (e: unknown): string => {
     if (!(e instanceof SftpError)) return 'Could not reach the server. Check your connection and try again.';
     if (e.status === 404 && (e.code === 'unavailable' || e.code === '')) return 'The SFTP file manager is not available on this server yet.';
@@ -2850,6 +2866,15 @@ const iconPaths = {
     starFilled: 'M12 3l2.7 5.5 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 3.8 1-6.1L3.2 9.4l6.1-.9Z',
     plus: 'M12 5v14M5 12h14',
     docker: 'M3 5h18v14H3Z M7 8v8 M12 8v8 M17 8v8',
+    server: 'M3 4h18v7H3Z M3 13h18v7H3Z M7 7.5h.5M7 16.5h.5M12 7.5h5M12 16.5h5',
+    database: 'M4 6c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3Z M4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6 M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3',
+    cloud: 'M7 19h10a4.5 4.5 0 0 0 .5-9 6 6 0 0 0-11.5-1.5A5.3 5.3 0 0 0 7 19Z',
+    desktop: 'M3 4h18v12H3Z M9 21h6 M12 16v5',
+    cpu: 'M6 6h12v12H6Z M10 10h4v4h-4Z M9 2v4m6-4v4M9 18v4m6-4v4M2 9h4m-4 6h4m12-6h4m-4 6h4',
+    network: 'M9 3h6v5H9Z M3 16h6v5H3Z M15 16h6v5h-6Z M12 8v4 M6 16v-4h12v4',
+    shield: 'M12 3 4 6v5c0 5 3.4 8.5 8 10 4.6-1.5 8-5 8-10V6Z',
+    globe: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18Z M3 12h18 M12 3c2.5 2.5 3.8 5.5 3.8 9s-1.3 6.5-3.8 9c-2.5-2.5-3.8-5.5-3.8-9S9.5 5.5 12 3Z',
+    box: 'M12 3 3 7.5v9L12 21l9-4.5v-9Z M3 7.5l9 4.5 9-4.5 M12 12v9',
     play: 'M7 4l13 8-13 8Z',
     stop: 'M5 5h14v14H5Z',
     restart: 'M3 12a9 9 0 1 1 3 6.7 M3 5v7h7',
@@ -2859,6 +2884,16 @@ function Icon({ name, size = 16 }: { name: IconName; size?: number }) {
     return <svg className="rmt-svg" aria-hidden="true" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
         <path d={iconPaths[name]} fill={name === 'starFilled' ? 'currentColor' : undefined} />
     </svg>;
+}
+
+const HOST_ICONS: readonly (readonly [IconName, string])[] = [
+    ['server', 'Server'], ['terminal', 'Linux / shell'], ['docker', 'Containers'], ['database', 'Database'], ['cloud', 'Cloud / VPS'], ['desktop', 'Workstation / RDP'],
+    ['cpu', 'GPU / compute / AI'], ['network', 'Router / switch / network'], ['shield', 'Firewall / security'], ['globe', 'Web / public'], ['home', 'Homelab / NAS'], ['box', 'VM / Proxmox'],
+];
+/** The host's chosen icon; unset or unknown values fall back to a subdued server. */
+function HostIcon({ host, size = 16 }: { host: Host; size?: number }) {
+    const chosen = HOST_ICONS.find(([id]) => id === host.icon);
+    return <span className="rmt-hicon" data-default={!chosen} title={chosen?.[1]}><Icon name={chosen?.[0] ?? 'server'} size={size} /></span>;
 }
 
 function EntryIcon({ entry, size }: { entry: FsEntry; size: number }) {
@@ -3186,14 +3221,31 @@ function FileManagerView({ s, focused, onTerminal, onDocker, onReconnect }: { s:
         }
     }, []);
 
-    const guard = useCallback(async <T,>(work: () => Promise<T>): Promise<T> => {
-        try { return await work(); } catch (e) { if (isGone(e) && sid === s.sessionId) s.expire(); throw e; }
+    // The parent passes a new callback every render; a ref keeps `load` stable.
+    const reconnectRef = useRef(onReconnect);
+    reconnectRef.current = onReconnect;
+    /** One automatic reconnect until a listing succeeds again, so a failing server cannot cause a loop. */
+    const autoReconnectedRef = useRef(false);
+    /** True if the failure means the session is dead, in which case it is expired and reconnected. */
+    const expired = useCallback(async (e: unknown): Promise<boolean> => {
+        let dead = isGone(e);
+        if (!dead && sid && isMissing(e)) {
+            // Listing the default folder tells a dead session apart from a missing path.
+            try { await sftpCall(sid, 'list', {}); } catch (probe) { dead = isGone(probe) || isMissing(probe); }
+        }
+        if (dead && sid === s.sessionId) {
+            s.expire();
+            if (!autoReconnectedRef.current) { autoReconnectedRef.current = true; reconnectRef.current(s); }
+        }
+        return dead;
     }, [s, sid]);
+    const guard = useCallback(async <T,>(work: () => Promise<T>): Promise<T> => {
+        try { return await work(); } catch (e) { if (sid === s.sessionId) await expired(e); throw e; }
+    }, [s, sid, expired]);
     const fail = useCallback((e: unknown) => {
         if (sid !== s.sessionId) return;
-        if (isGone(e)) { s.expire(); return; }
-        setError(describeFs(e));
-    }, [s, sid]);
+        void expired(e).then(dead => { if (!dead && sid === s.sessionId) setError(describeFs(e)); });
+    }, [s, sid, expired]);
 
     const load = useCallback(async (path?: string, options?: { clearSelection?: boolean }) => {
         if (!sid || sid !== s.sessionId) return;
@@ -3222,8 +3274,18 @@ function FileManagerView({ s, focused, onTerminal, onDocker, onReconnect }: { s:
             s.fmPath = list.path;
             if (!path && !s.fmHome) s.fmHome = list.path;
             setPathText(null);
-        } catch (e) { if (id === reqRef.current) fail(e); } finally { if (id === reqRef.current) setLoading(false); }
-    }, [sid, s, fail]);
+            autoReconnectedRef.current = false;
+        } catch (e) {
+            if (id !== reqRef.current || await expired(e) || id !== reqRef.current || sid !== s.sessionId) return;
+            if (path && path === s.fmPath && isMissing(e)) {
+                s.fmPath = '';
+                setNotice(`${path} no longer exists. Opened the home folder.`);
+                void load();
+                return;
+            }
+            setError(describeFs(e));
+        } finally { if (id === reqRef.current) setLoading(false); }
+    }, [sid, s, expired]);
 
     useEffect(() => {
         setPreviewPath(null);
@@ -3343,7 +3405,11 @@ function FileManagerView({ s, focused, onTerminal, onDocker, onReconnect }: { s:
     }, [cwd, editingPath]);
     useEffect(() => () => { endMarquee(); }, [cwd, view, endMarquee]);
     useEffect(() => () => { window.clearTimeout(suppressTimerRef.current); }, []);
-    const refresh = () => void load(cwd || undefined, { clearSelection: true });
+    const reload = () => void load(cwd || undefined, { clearSelection: true });
+    const refresh = () => {
+        if (s.status !== 'connected' || error) { setError(''); onReconnect(s); return; }
+        reload();
+    };
 
     const upload = async (files: File[]) => {
         if (locked || !sid || !data || files.length === 0) return;
@@ -3357,7 +3423,7 @@ function FileManagerView({ s, focused, onTerminal, onDocker, onReconnect }: { s:
                 await sftpCall(sid, 'upload', { path: joinPath(data.path, file.name) }, { method: 'POST', headers: { 'content-type': 'application/octet-stream' }, body: file });
                 done++;
             } catch (e) {
-                if (isGone(e)) { fail(e); break; }
+                if (await expired(e) || sid !== s.sessionId) break;
                 failures.push(`${file.name}: ${describeFs(e)}`);
             }
         }
@@ -3388,7 +3454,7 @@ function FileManagerView({ s, focused, onTerminal, onDocker, onReconnect }: { s:
                 saveBlob(await res.blob(), entry.name);
                 done++;
             } catch (e) {
-                if (isGone(e)) { fail(e); break; }
+                if (await expired(e) || sid !== s.sessionId) break;
                 failures.push(`${entry.name}: ${describeFs(e)}`);
             }
         }
@@ -3411,7 +3477,7 @@ function FileManagerView({ s, focused, onTerminal, onDocker, onReconnect }: { s:
                 await guard(() => sftpPost(sid, 'delete', { path: entry.path, kind: entry.kind === 'dir' ? 'dir' : 'file' }));
                 done++;
             } catch (e) {
-                if (isGone(e)) {
+                if (isGone(e) || sid !== s.sessionId) {
                     gone = true; fail(e);
                     for (let j = i; j < items.length; j++) failed.add(items[j]!.path);
                     break;
@@ -3471,7 +3537,7 @@ function FileManagerView({ s, focused, onTerminal, onDocker, onReconnect }: { s:
                 await guard(() => sftpPost(sid, 'rename', { from: item.path, to: joinPath(dest, item.name) }));
                 done++;
             } catch (e) {
-                if (isGone(e)) {
+                if (isGone(e) || sid !== s.sessionId) {
                     gone = true; fail(e);
                     for (let j = i; j < items.length; j++) failed.add(items[j]!.path);
                     break;
@@ -3789,9 +3855,8 @@ function FileManagerView({ s, focused, onTerminal, onDocker, onReconnect }: { s:
                     <span className="rmt-badge rmt-tone" style={tone(STATUS_COLOR[s.status])}>{STATUS_LABEL[s.status]}</span>
                 </div>
                 <div className="rmt-toolgroup">
-                    <button type="button" className={`app-secondary-button${data?.parentPath && dropTarget === data.parentPath ? ' rmt-drop-target' : ''}`} disabled={locked || !data?.parentPath} title="Parent folder" {...(data?.parentPath ? dropTargetProps(data.parentPath) : {})} onClick={() => data?.parentPath && void load(data.parentPath, { clearSelection: true })}><Icon name="up" /> Up</button>
                     <button type="button" className="app-secondary-button" disabled={locked} title="Home folder" onClick={() => void load(s.fmHome || undefined, { clearSelection: true })}><Icon name="home" /> Home</button>
-                    <button type="button" className="app-secondary-button" disabled={locked} onClick={refresh}><Icon name="refresh" /> Refresh</button>
+                    <button type="button" className="app-secondary-button" disabled={s.status === 'connecting' || (ready && (loading || !!busy))} onClick={refresh}><Icon name="refresh" /> Refresh</button>
                     <button type="button" className="app-secondary-button" disabled={locked || !data} onClick={() => setDialog({ kind: 'mkdir' })}><Icon name="newFolder" /> New folder</button>
                     <button type="button" className="app-secondary-button" disabled={locked || !data} onClick={() => fileRef.current?.click()}><Icon name="upload" /> {busy === 'upload' ? 'Uploading…' : 'Upload file'}</button>
                     <select className="app-input rmt-sort" aria-label="Sort by" value={sortBy} onChange={e => changeSort(e.target.value as SortBy)}>
@@ -3819,6 +3884,7 @@ function FileManagerView({ s, focused, onTerminal, onDocker, onReconnect }: { s:
             </div>
 
             <div className="rmt-fm-path">
+                <button type="button" className={`app-secondary-button rmt-up${data?.parentPath && dropTarget === data.parentPath ? ' rmt-drop-target' : ''}`} disabled={locked || !data?.parentPath} title="Parent folder" aria-label="Up to parent folder" {...(data?.parentPath ? dropTargetProps(data.parentPath) : {})} onClick={() => data?.parentPath && void load(data.parentPath, { clearSelection: true })}><Icon name="up" /></button>
                 {pathText === null ? (
                     <nav ref={crumbsRef} className="rmt-crumbs" aria-label="Path">
                         {cwd ? crumbsOf(cwd).map((c, i) => (
@@ -4025,7 +4091,7 @@ function FileManagerView({ s, focused, onTerminal, onDocker, onReconnect }: { s:
                 </Modal>
             ) : null}
             {editor ? (
-                <EditorModal file={editor} onClose={() => { setEditor(null); refresh(); }}
+                <EditorModal file={editor} onClose={() => { setEditor(null); reload(); }}
                     onSave={async content => {
                         if (!ready || !sid) throw new SftpError(410, 'session_closed');
                         await guard(() => sftpPost(sid, 'upload', { path: editor.path, content }));
@@ -4349,9 +4415,9 @@ function useSplitViewport() {
     return wide;
 }
 
-function WorkspaceBar({ tabs, activeKey, paneKeys, onSplit, view, sideOpen, hostSummary, onToggleSide, onSelect, onClose, onNewSession, onView }: {
+function WorkspaceBar({ tabs, activeKey, paneKeys, onSplit, view, sideOpen, hostSummary, onToggleSide, onSelect, onClose, onNewSession, onReconnect, onView }: {
     tabs: TermSession[]; activeKey: string | null; paneKeys: string[]; onSplit?: () => void; view: ViewId; sideOpen: boolean; hostSummary: string; onToggleSide: () => void;
-    onSelect: (key: string) => void; onClose: (key: string) => void; onNewSession: (s: TermSession) => void; onView: (view: ViewId) => void;
+    onSelect: (key: string) => void; onClose: (key: string) => void; onNewSession: (s: TermSession) => void; onReconnect: ReconnectFn; onView: (view: ViewId) => void;
 }) {
     const stripRef = useRef<HTMLDivElement>(null);
     const [allTabs, setAllTabs] = useState<HTMLButtonElement | null>(null);
@@ -4418,6 +4484,7 @@ function WorkspaceBar({ tabs, activeKey, paneKeys, onSplit, view, sideOpen, host
                             );
                         })}
                     </div>
+                    {active ? <button type="button" className="rmt-pill" aria-label="Reconnect active session" title="Reconnect active session" disabled={active.status === 'connecting'} onClick={() => onReconnect(active)}><Icon name="refresh" /></button> : null}
                     {active && onSplit ? <button type="button" className="rmt-pill" aria-label="Split view" aria-pressed={paneKeys.length > 1} title={paneKeys.length > 1 ? 'Close split (both sessions stay open)' : 'Split view: show two sessions side by side'} onClick={onSplit}><Icon name="split" /></button> : null}
                     {active ? <button type="button" className="rmt-pill" aria-label={`Duplicate ${tabKind(active)} tab for ${active.host.name}`} title="Duplicate active tab" onClick={() => onNewSession(active)}><Icon name="plus" /></button> : null}
                     <button type="button" className="rmt-pill" aria-label="All tabs" title="All tabs" aria-expanded={allTabs !== null} onClick={e => setAllTabs(allTabs ? null : e.currentTarget)}><Icon name="down" /></button>
@@ -4552,7 +4619,7 @@ function HostsSidebar({ hosts, folders, openHosts, activeHostId, busy, width, on
                         title={`${h.name}\n${statusOf(h).label}${h.lastCheckedAt ? ` · checked ${ago(h.lastCheckedAt)}` : ''}\n${h.protocol.toUpperCase()} ${bare(h.hostname)}:${h.port}`}>
                         <StatusDot host={h} />
                         <span className="rmt-hname">
-                            <span className="rmt-hline"><span className="rmt-truncate">{h.pinned && <Icon name="pin" size={14} />} {h.name}</span>{open > 0 ? <span className="rmt-count" title={`${open} open session${open === 1 ? '' : 's'}`}>{open}</span> : null}</span>
+                            <span className="rmt-hline"><HostIcon host={h} size={13} /><span className="rmt-truncate">{h.pinned && <Icon name="pin" size={14} />} {h.name}</span>{open > 0 ? <span className="rmt-count" title={`${open} open session${open === 1 ? '' : 's'}`}>{open}</span> : null}</span>
                             <span className="rmt-hsub rmt-mono"><span className="rmt-truncate">{prefixText}</span><span className="rmt-haddr rmt-truncate">{address}</span></span>
                         </span>
                         {h.protocol !== 'ssh' ? <span className="rmt-ptag rmt-tone" style={tone(PROTOCOL_COLOR[h.protocol])}>{h.protocol.toUpperCase()}</span> : null}
@@ -4990,7 +5057,7 @@ function RemotePage({ apiBase }: PageProps) {
 
     const saveHost = async (existing: Host | null, draft: HostDraft) => {
         const body = {
-            name: draft.name.trim(), hostname: draft.hostname.trim(), port: draft.port, protocol: draft.protocol, username: draft.username.trim(),
+            name: draft.name.trim(), hostname: draft.hostname.trim(), port: draft.port, protocol: draft.protocol, username: draft.username.trim(), icon: draft.icon,
             folderId: draft.folderId || null, credentialId: draft.credentialId || null, environment: draft.environment,
             tags: [...new Set(draft.tags.split(',').map(t => t.trim()).filter(Boolean))].slice(0, 20), webUrl: draft.webUrl.trim(), notes: draft.notes,
             contactId: draft.contactId || null, ticketId: draft.ticketId || null, pinned: draft.pinned,
@@ -5068,7 +5135,7 @@ function RemotePage({ apiBase }: PageProps) {
 
                 <section className="rmt-main" aria-label="Remote content">
                     <WorkspaceBar tabs={tabs} activeKey={activeTab?.key ?? null} paneKeys={panes.map(x => x.key)} onSplit={wide ? toggleSplit : undefined} view={view} sideOpen={sideOpen} hostSummary={hostSummary} onToggleSide={() => setSideOpen(v => !v)}
-                        onSelect={focusTab} onClose={closeTab}
+                        onSelect={focusTab} onClose={closeTab} onReconnect={reconnectTab}
                         onNewSession={s => (s.mode === 'sftp' ? openFiles(s.host, s, true) : s.mode === 'docker' ? openDocker(s.host, s, true) : openTerminal(s.host, true))} onView={setView} />
 
                     {loading && view !== 'workspace' ? <div className="app-panel" style={panelPad}>Loading…</div> : null}

@@ -212,6 +212,7 @@ const idField = z.string().regex(SAFE_ID);
 const nullableId = idField.nullable();
 const hostnameField = z.string().trim().min(1).max(255).refine(isValidHostname);
 const usernameField = z.string().trim().max(128).refine(value => value === '' || USERNAME_RE.test(value));
+const iconField = z.string().trim().regex(/^[a-z0-9-]{0,32}$/);
 const tagsField = z.array(z.string().trim().min(1).max(32).regex(/^[^\u0000-\u001f\u007f]+$/)).max(20);
 const webUrlField = z.string().trim().max(500).refine(value => {
     if (value === '') return true;
@@ -238,6 +239,7 @@ const hostCreateSchema = z.object({
     port: z.number().int().min(1).max(65535).optional(),
     protocol: z.enum(PROTOCOLS).default('ssh'),
     username: usernameField.default(''),
+    icon: iconField.default(''),
     folderId: nullableId.default(null),
     credentialId: nullableId.default(null),
     tags: tagsField.default([]),
@@ -254,6 +256,7 @@ const hostUpdateSchema = z.object({
     port: z.number().int().min(1).max(65535).optional(),
     protocol: z.enum(PROTOCOLS).optional(),
     username: usernameField.optional(),
+    icon: iconField.optional(),
     folderId: nullableId.optional(),
     credentialId: nullableId.optional(),
     tags: tagsField.optional(),
@@ -316,6 +319,7 @@ const importSchema = z.object({
         port: z.number().int().min(1).max(65535).optional(),
         protocol: z.enum(PROTOCOLS).default('ssh'),
         username: usernameField.default(''),
+        icon: iconField.default(''),
         folderId: nullableId.default(null),
         tags: tagsField.default([]),
         environment: z.enum(ENVIRONMENTS).default('prod'),
@@ -329,7 +333,7 @@ const importSchema = z.object({
 /* Row projections                                                            */
 /* -------------------------------------------------------------------------- */
 
-const HOST_COLUMNS = `h.id, h.name, h.hostname, h.port, h.protocol, h.username, h.folder_id AS "folderId",
+const HOST_COLUMNS = `h.id, h.name, h.hostname, h.port, h.protocol, h.username, h.icon, h.folder_id AS "folderId",
     h.credential_id AS "credentialId", h.tags, h.environment, h.pinned, h.web_url AS "webUrl", h.notes,
     h.contact_id AS "contactId", h.ticket_id AS "ticketId", h.last_status AS "lastStatus",
     h.last_latency_ms AS "lastLatencyMs", h.last_banner AS "lastBanner",
@@ -347,6 +351,7 @@ const shapeHost = (row: HostRow) => ({
     port: Number(row.port ?? 22),
     protocol: asProtocol(row.protocol),
     username: String(row.username ?? ''),
+    icon: String(row.icon ?? ''),
     folderId: row.folderId == null ? null : String(row.folderId),
     credentialId: row.credentialId == null ? null : String(row.credentialId),
     credentialName: row.credentialName == null ? null : String(row.credentialName),
@@ -559,10 +564,10 @@ const createHost = guarded(async ctx => {
     await assertCredentialExists(ctx.db, input.credentialId);
     const id = newId();
     await ctx.db.query(
-        `INSERT INTO remote_hosts (id, name, hostname, port, protocol, username, folder_id, credential_id, tags, environment,
-            pinned, web_url, notes, contact_id, ticket_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10,$11,$12,$13,$14,$15)`,
-        [id, input.name, input.hostname, input.port ?? DEFAULT_PORTS[input.protocol], input.protocol, input.username, input.folderId,
-            input.credentialId, JSON.stringify(input.tags), input.environment, input.pinned, input.webUrl, input.notes,
+        `INSERT INTO remote_hosts (id, name, hostname, port, protocol, username, icon, folder_id, credential_id, tags, environment,
+            pinned, web_url, notes, contact_id, ticket_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb,$11,$12,$13,$14,$15,$16)`,
+        [id, input.name, input.hostname, input.port ?? DEFAULT_PORTS[input.protocol], input.protocol, input.username, input.icon,
+            input.folderId, input.credentialId, JSON.stringify(input.tags), input.environment, input.pinned, input.webUrl, input.notes,
             input.contactId, input.ticketId],
     );
     return reply({ host: shapeHost(await loadHostRow(ctx.db, id)) }, 201);
@@ -578,11 +583,11 @@ const updateHost = guarded(async ctx => {
     // A protocol change without an explicit port moves to the new protocol's default port.
     const port = input.port ?? (input.protocol && input.protocol !== current.protocol ? DEFAULT_PORTS[protocol] : current.port);
     await ctx.db.query(
-        `UPDATE remote_hosts SET name=$2, hostname=$3, port=$4, protocol=$5, username=$6, folder_id=$7, credential_id=$8,
-            tags=$9::jsonb, environment=$10, pinned=$11, web_url=$12, notes=$13, contact_id=$14, ticket_id=$15, updated_at=NOW()
+        `UPDATE remote_hosts SET name=$2, hostname=$3, port=$4, protocol=$5, username=$6, icon=$7, folder_id=$8, credential_id=$9,
+            tags=$10::jsonb, environment=$11, pinned=$12, web_url=$13, notes=$14, contact_id=$15, ticket_id=$16, updated_at=NOW()
          WHERE id=$1`,
         [id, input.name ?? current.name, input.hostname ?? current.hostname, port, protocol, input.username ?? current.username,
-            input.folderId === undefined ? current.folderId : input.folderId,
+            input.icon ?? current.icon, input.folderId === undefined ? current.folderId : input.folderId,
             input.credentialId === undefined ? current.credentialId : input.credentialId,
             JSON.stringify(input.tags ?? current.tags), input.environment ?? current.environment, input.pinned ?? current.pinned,
             input.webUrl ?? current.webUrl, input.notes ?? current.notes,
@@ -879,7 +884,7 @@ const exportJson = guarded(async ctx => {
         version: 1,
         folders: folders.map(shapeFolder).map(({ id, name, parentId, color }) => ({ id, name, parentId, color })),
         hosts: rows.map(shapeHost).map(h => ({
-            name: h.name, hostname: h.hostname, port: h.port, protocol: h.protocol, username: h.username, folderId: h.folderId,
+            name: h.name, hostname: h.hostname, port: h.port, protocol: h.protocol, username: h.username, icon: h.icon, folderId: h.folderId,
             tags: h.tags, environment: h.environment, pinned: h.pinned, webUrl: h.webUrl, notes: h.notes,
         })),
     };
@@ -948,9 +953,9 @@ const importJson = guarded(ctx => {
             );
             if (dup[0]) { skipped += 1; continue; }
             await tx.query(
-                `INSERT INTO remote_hosts (id, name, hostname, port, protocol, username, folder_id, tags, environment, pinned, web_url, notes)
-                 VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,$10,$11,$12)`,
-                [newId(), host.name, host.hostname, port, host.protocol, host.username, host.folderId ? folderMap.get(host.folderId) ?? null : null,
+                `INSERT INTO remote_hosts (id, name, hostname, port, protocol, username, icon, folder_id, tags, environment, pinned, web_url, notes)
+                 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10,$11,$12,$13)`,
+                [newId(), host.name, host.hostname, port, host.protocol, host.username, host.icon, host.folderId ? folderMap.get(host.folderId) ?? null : null,
                     JSON.stringify(host.tags), host.environment, host.pinned, host.webUrl, host.notes],
             );
             created += 1;
